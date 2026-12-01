@@ -1,25 +1,27 @@
--- Creación de la base de datos (si no existe)
+-- Creación de la base de datos unificada PRIME FITNESS
 CREATE DATABASE IF NOT EXISTS `sistema_db` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE `sistema_db`;
 
 -- 1. Tabla de Administradores / Usuarios del sistema
 CREATE TABLE IF NOT EXISTS `users` (
-    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `id` INT NOT NULL AUTO_INCREMENT,
     `name` VARCHAR(100) NOT NULL,
     `email` VARCHAR(120) NOT NULL UNIQUE,
     `password` VARCHAR(255) NOT NULL,
-    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 2. Tabla de Clientes
 CREATE TABLE IF NOT EXISTS `clientes` (
-    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `id` INT NOT NULL AUTO_INCREMENT,
     `name` VARCHAR(100) NOT NULL,
     `email` VARCHAR(120) NOT NULL UNIQUE,
     `password` VARCHAR(255) NOT NULL,
-    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Administrador de prueba inicial (Clave: 123456)
@@ -32,27 +34,60 @@ INSERT INTO `clientes` (`name`, `email`, `password`) VALUES
 ('Cliente Demo', 'cliente@correo.com', '$2y$10$ItZcZHqPaKsesV5jYe05suXXZnf/IsJ9Z4WJdKSjC0WTooytLpn12')
 ON DUPLICATE KEY UPDATE `id`=`id`;
 
--- 3. Tabla de Productos (Catálogo de Tienda PRIME FITNESS)
-CREATE TABLE IF NOT EXISTS `productos` (
-    `id` INT AUTO_INCREMENT PRIMARY KEY,
-    `marca` VARCHAR(80) NOT NULL,
-    `nombre` VARCHAR(150) NOT NULL,
-    `descripcion` VARCHAR(255) NOT NULL,
-    `categoria` ENUM('suplementos', 'accesorios', 'ropa', 'planes') NOT NULL DEFAULT 'suplementos',
-    `precio` DECIMAL(10, 2) NOT NULL,
-    `precio_anterior` DECIMAL(10, 2) DEFAULT NULL,
-    `stock` INT NOT NULL DEFAULT 0,
-    `icono` VARCHAR(60) NOT NULL DEFAULT 'bi-bag-heart-fill',
-    `tag` VARCHAR(40) DEFAULT NULL,
-    `destacado` TINYINT(1) NOT NULL DEFAULT 0,
-    `activo` TINYINT(1) NOT NULL DEFAULT 1,
-    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+-- 3. Tabla de Categorías de Productos
+CREATE TABLE IF NOT EXISTS `categorias` (
+    `id_categoria` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `nombre` VARCHAR(100) NOT NULL,
+    `descripcion` VARCHAR(255) DEFAULT NULL,
+    `estado` TINYINT(1) NOT NULL DEFAULT 1,
+    PRIMARY KEY (`id_categoria`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 4. Tabla de Pedidos realizados por Clientes
+INSERT INTO `categorias` (`id_categoria`, `nombre`, `descripcion`, `estado`) VALUES
+(1, 'Suplementos', 'Proteínas, creatinas, pre-entrenos y vitaminas', 1),
+(2, 'Ropa Deportiva', 'Franela, short, leggins, sudaderas y calzado', 1),
+(3, 'Materiales de Entrenamiento', 'Mancuernas, bandas, discos, guantes y accesorios', 1)
+ON DUPLICATE KEY UPDATE `nombre` = VALUES(`nombre`), `descripcion` = VALUES(`descripcion`), `estado` = VALUES(`estado`);
+
+-- 4. Tabla Unificada de Productos (Admin Productos + Tienda Clientes)
+CREATE TABLE IF NOT EXISTS `productos` (
+    `id_producto` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `id_categoria` INT UNSIGNED NOT NULL,
+    `codigo` VARCHAR(50) NOT NULL,
+    `marca` VARCHAR(100) DEFAULT NULL,
+    `nombre` VARCHAR(150) NOT NULL,
+    `presentacion` VARCHAR(100) DEFAULT NULL,
+    `sabor` VARCHAR(100) DEFAULT NULL,
+    `talla` VARCHAR(50) DEFAULT NULL,
+    `color` VARCHAR(50) DEFAULT NULL,
+    `precio_compra` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    `precio_venta` DECIMAL(10,2) NOT NULL,
+    `stock` INT NOT NULL DEFAULT 0,
+    `stock_minimo` INT NOT NULL DEFAULT 5,
+    `imagen` VARCHAR(255) DEFAULT NULL,
+    `descripcion` TEXT DEFAULT NULL,
+    `estado` TINYINT(1) NOT NULL DEFAULT 1,
+    `creado_en` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id_producto`),
+    UNIQUE KEY `codigo` (`codigo`),
+    KEY `fk_productos_categoria` (`id_categoria`),
+    CONSTRAINT `fk_productos_categoria` FOREIGN KEY (`id_categoria`) REFERENCES `categorias` (`id_categoria`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO `productos` (`id_producto`, `id_categoria`, `codigo`, `marca`, `nombre`, `presentacion`, `sabor`, `talla`, `color`, `precio_compra`, `precio_venta`, `stock`, `stock_minimo`, `imagen`, `descripcion`, `estado`) VALUES
+(1, 1, 'PR-001', 'Optimum Max', 'Whey Protein', '5 lb', 'Limón', NULL, NULL, 20.00, 60.00, 7, 5, NULL, 'Proteína concentrada de suero de rápida absorción para recuperación muscular.', 1),
+(2, 1, 'PR-002', 'Prime Labs', 'Creatina Monohidratada Micronizada', '300 g', 'Sin sabor', NULL, NULL, 14.00, 28.00, 20, 5, NULL, 'Pureza 100% para fuerza, potencia y rendimiento diario.', 1),
+(3, 1, 'PR-003', 'C4 Energy', 'Pre-Entreno Explosive Energy', '30 servicios', 'Fruit Punch', NULL, NULL, 18.00, 34.00, 9, 5, NULL, 'Fórmula energética con beta-alanina y cafeína para entrenamientos intensos.', 1),
+(4, 2, 'PR-004', 'Prime Wear', 'Franela Dry-Fit Compresión Pro', 'Unidad', NULL, 'M / L', 'Negro', 11.00, 24.00, 15, 5, NULL, 'Tela transpirable de secado rápido con corte atlético ergonómico.', 1),
+(5, 2, 'PR-005', 'Prime Wear', 'Short Training Pro', 'Unidad', NULL, 'S / M / L', 'Gris', 10.00, 22.00, 12, 4, NULL, 'Short deportivo ligero con bolsillos con cierre y ajuste elástico.', 1),
+(6, 3, 'PR-006', 'Prime Gear', 'Straps de Levantamiento Pro', 'Par', NULL, 'Única', 'Negro', 7.00, 16.00, 18, 5, NULL, 'Correas de algodón reforzado con soporte de neopreno para peso muerto.', 1),
+(7, 3, 'PR-007', 'Prime Gear', 'Shaker Térmico Acero Inoxidable', '700 ml', NULL, 'Única', 'Mate', 9.00, 18.50, 12, 4, NULL, 'Vaso mezclador antiderrame con rejilla silenciosa y tapa hermética.', 1),
+(8, 3, 'PR-008', 'Prime Gear', 'Cinturón Lumbar Deportivo Neopreno', '6 pulgadas', NULL, 'M / L', 'Negro', 16.00, 32.00, 7, 3, NULL, 'Soporte ergonómico para sentadillas y levantamientos pesados.', 1)
+ON DUPLICATE KEY UPDATE `id_producto`=`id_producto`;
+
+-- 5. Tabla de Pedidos realizados por Clientes
 CREATE TABLE IF NOT EXISTS `pedidos` (
-    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `id` INT NOT NULL AUTO_INCREMENT,
     `codigo` VARCHAR(30) NOT NULL UNIQUE,
     `cliente_id` INT NOT NULL,
     `cliente_nombre` VARCHAR(120) NOT NULL,
@@ -65,33 +100,21 @@ CREATE TABLE IF NOT EXISTS `pedidos` (
     `estado` ENUM('Pendiente', 'Confirmado', 'En Camino', 'Entregado', 'Cancelado') NOT NULL DEFAULT 'Pendiente',
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
     CONSTRAINT `fk_pedidos_cliente` FOREIGN KEY (`cliente_id`) REFERENCES `clientes`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 5. Tabla de Detalle de Productos por Pedido
+-- 6. Tabla de Detalle de Productos por Pedido (vinculada a productos.id_producto)
 CREATE TABLE IF NOT EXISTS `pedido_items` (
-    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `id` INT NOT NULL AUTO_INCREMENT,
     `pedido_id` INT NOT NULL,
-    `producto_id` INT NOT NULL,
-    `marca` VARCHAR(80) NOT NULL,
+    `producto_id` INT UNSIGNED NOT NULL,
+    `marca` VARCHAR(100) NOT NULL,
     `producto_nombre` VARCHAR(150) NOT NULL,
     `cantidad` INT NOT NULL,
     `precio_unitario` DECIMAL(10, 2) NOT NULL,
     `subtotal` DECIMAL(10, 2) NOT NULL,
+    PRIMARY KEY (`id`),
     CONSTRAINT `fk_items_pedido` FOREIGN KEY (`pedido_id`) REFERENCES `pedidos`(`id`) ON DELETE CASCADE,
-    CONSTRAINT `fk_items_producto` FOREIGN KEY (`producto_id`) REFERENCES `productos`(`id`) ON DELETE RESTRICT
+    CONSTRAINT `fk_items_producto` FOREIGN KEY (`producto_id`) REFERENCES `productos`(`id_producto`) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- Productos iniciales de ejemplo para PRIME FITNESS
-INSERT INTO `productos` (`id`, `marca`, `nombre`, `descripcion`, `categoria`, `precio`, `precio_anterior`, `stock`, `icono`, `tag`, `destacado`, `activo`) VALUES
-(1, 'Optimum Nutrition', 'Gold Standard 100% Whey Protein (2 lb)', 'Proteína aislada de suero de rápida absorción, sabor Double Rich Chocolate.', 'suplementos', 48.00, 55.00, 14, 'bi-cup-straw', 'Más vendido', 1, 1),
-(2, 'Prime Labs', 'Creatina Monohidratada Micronizada (300 g)', 'Pureza 100% para fuerza, potencia y recuperación muscular diaria.', 'suplementos', 28.00, NULL, 20, 'bi-lightning-charge-fill', 'Nuevo', 1, 1),
-(3, 'C4 Energy', 'Pre-Entreno Explosive Energy (30 servicios)', 'Fórmula energética con beta-alanina y cafeína para máximo rendimiento.', 'suplementos', 34.00, 39.00, 9, 'bi-fire', 'Oferta', 0, 1),
-(4, 'Prime Gear', 'Straps de Levantamiento Pro Acolchados', 'Correas de algodón reforzado con soporte de neopreno para peso muerto.', 'accesorios', 16.00, NULL, 18, 'bi-shield-check', NULL, 0, 1),
-(5, 'Prime Gear', 'Shaker Térmico Acero Inoxidable (700 ml)', 'Vaso mezclador antiderrame con rejilla silenciosa y tapa hermética.', 'accesorios', 18.50, 22.00, 12, 'bi-droplet-half', 'Oferta', 0, 1),
-(6, 'Prime Gear', 'Cinturón Lumbar Deportivo Neopreno', 'Soporte ergonómico de 6 pulgadas para sentadillas y levantamientos pesados.', 'accesorios', 32.00, NULL, 7, 'bi-award-fill', 'Top', 0, 1),
-(7, 'Prime Wear', 'Franela Dry-Fit Compresión Pro', 'Tela transpirable de secado rápido con corte atlético ergonómico.', 'ropa', 24.00, NULL, 15, 'bi-person-arms-up', 'Nuevo', 1, 1),
-(8, 'Prime Wear', 'Guantes Training Antideslizantes', 'Palma reforzada con agarre de silicona y ajuste en muñeca.', 'ropa', 15.00, 19.00, 11, 'bi-hand-thumbs-up-fill', NULL, 0, 1),
-(9, 'Prime Fitness', 'Plan Mensual Full + Asesoría Nutricional', 'Acceso ilimitado a sala de musculación, clases grupales y guía básica.', 'planes', 45.00, NULL, 50, 'bi-calendar2-check-fill', 'Popular', 1, 1),
-(10, 'Prime Fitness', 'Combo Definición (Whey + Creatina + Shaker)', 'Paquete completo de suplementación y accesorio con descuento especial.', 'planes', 82.00, 94.50, 6, 'bi-box2-heart-fill', 'Combo', 1, 1)
-ON DUPLICATE KEY UPDATE `id`=`id`;

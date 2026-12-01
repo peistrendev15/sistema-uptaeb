@@ -128,10 +128,12 @@ switch ($action) {
         }
         try {
             $productos = $productModel->getActiveProducts();
+            $categorias = $productModel->getActiveCategories();
             http_response_code(200);
             echo json_encode([
-                'success'   => true,
-                'productos' => $productos
+                'success'    => true,
+                'categorias' => $categorias,
+                'productos'  => $productos
             ]);
         } catch (Throwable $e) {
             http_response_code(500);

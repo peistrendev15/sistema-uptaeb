@@ -72,6 +72,14 @@
                     <span>Clientes</span>
                 </a>
             </li>
+
+            <!-- MÓDULO 4: PRODUCTOS (CATÁLOGO ADMIN) -->
+            <li class="nav-item">
+                <a class="nav-link" href="index.php?action=productos">
+                    <i class="bi bi-box-seam-fill"></i>
+                    <span>Productos</span>
+                </a>
+            </li>
         </ul>
 
         <!-- Botón Salir al pie del Sidebar -->

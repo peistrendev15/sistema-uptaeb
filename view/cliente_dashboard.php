@@ -153,18 +153,6 @@ if (!empty($historialPedidos)) {
                         <button type="button" class="filter-pill active" data-category="all">
                             <i class="bi bi-grid-fill me-1"></i> Todo
                         </button>
-                        <button type="button" class="filter-pill" data-category="suplementos">
-                            <i class="bi bi-lightning-charge me-1"></i> Suplementos
-                        </button>
-                        <button type="button" class="filter-pill" data-category="accesorios">
-                            <i class="bi bi-shield-check me-1"></i> Accesorios
-                        </button>
-                        <button type="button" class="filter-pill" data-category="ropa">
-                            <i class="bi bi-person-arms-up me-1"></i> Ropa Deportiva
-                        </button>
-                        <button type="button" class="filter-pill" data-category="planes">
-                            <i class="bi bi-calendar2-check me-1"></i> Planes y Combos
-                        </button>
                     </div>
                     <div class="text-muted small fw-semibold" id="catalogCounter">
                         Cargando catálogo...

@@ -30,8 +30,17 @@ $clientActions = [
     'cliente_logout'
 ];
 
+$productActions = [
+    'productos',
+    'producto_store',
+    'producto_update',
+    'producto_destroy'
+];
+
 if (in_array($action, $clientActions, true)) {
     require_once __DIR__ . '/controller/ClientController.php';
+} elseif (in_array($action, $productActions, true)) {
+    require_once __DIR__ . '/controller/productoController.php';
 } else {
     require_once __DIR__ . '/controller/UserController.php';
 }

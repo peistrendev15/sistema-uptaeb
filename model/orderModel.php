@@ -25,7 +25,11 @@ class OrderModel implements OrderModelInterface {
         $this->db->beginTransaction();
         try {
             $selectProduct = $this->db->prepare(
-                "SELECT id, marca, nombre, precio, stock FROM productos WHERE id = :id AND activo = 1 FOR UPDATE"
+                "SELECT p.id_producto, COALESCE(NULLIF(p.marca, ''), c.nombre) AS marca, p.nombre, p.precio_venta, p.stock
+                 FROM productos p
+                 INNER JOIN categorias c ON p.id_categoria = c.id_categoria
+                 WHERE p.id_producto = :id AND p.estado = 1
+                 FOR UPDATE"
             );
 
             $normalizedItems = [];
@@ -52,12 +56,12 @@ class OrderModel implements OrderModelInterface {
                     );
                 }
 
-                $unitPrice = (float)$product['precio'];
+                $unitPrice = (float)$product['precio_venta'];
                 $subtotal = round($unitPrice * $qty, 2);
                 $total = round($total + $subtotal, 2);
 
                 $normalizedItems[] = [
-                    'producto_id'     => (int)$product['id'],
+                    'producto_id'     => (int)$product['id_producto'],
                     'marca'           => $product['marca'],
                     'producto_nombre' => $product['nombre'],
                     'cantidad'        => $qty,
@@ -91,7 +95,7 @@ class OrderModel implements OrderModelInterface {
                  VALUES (:pedido_id, :producto_id, :marca, :producto_nombre, :cantidad, :precio_unitario, :subtotal)"
             );
             $updateStock = $this->db->prepare(
-                "UPDATE productos SET stock = stock - :qty WHERE id = :id"
+                "UPDATE productos SET stock = stock - :qty WHERE id_producto = :id"
             );
 
             foreach ($normalizedItems as $line) {

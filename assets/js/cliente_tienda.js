@@ -7,6 +7,7 @@ const CLIENT_ID = window.CLIENT_SESSION?.id || 0;
 const CART_STORAGE_KEY = `prime_fitness_cart_${CLIENT_ID}`;
 
 let catalogProducts = [];
+let catalogCategories = [];
 let cartItems = cargarCarritoStorage();
 let activeCategory = 'all';
 let searchTerm = '';
@@ -167,14 +168,23 @@ async function cargarCatalogo() {
             return;
         }
 
-        catalogProducts = (data.productos || []).map((p) => ({
-            ...p,
-            id: parseInt(p.id, 10),
-            precio: parseFloat(p.precio),
-            precio_anterior: p.precio_anterior !== null ? parseFloat(p.precio_anterior) : null,
-            stock: parseInt(p.stock, 10),
+        catalogCategories = (data.categorias || []).map((c) => ({
+            ...c,
+            id_categoria: parseInt(c.id_categoria, 10),
         }));
 
+        catalogProducts = (data.productos || []).map((p) => ({
+            ...p,
+            id: parseInt(p.id_producto ?? p.id, 10),
+            id_producto: parseInt(p.id_producto ?? p.id, 10),
+            id_categoria: parseInt(p.id_categoria, 10),
+            precio: parseFloat(p.precio_venta ?? p.precio),
+            stock: parseInt(p.stock, 10),
+            stock_minimo: parseInt(p.stock_minimo ?? 5, 10),
+            icono: iconoPorCategoria(p.categoria_nombre || ''),
+        }));
+
+        renderizarFiltrosCategorias();
         sincronizarCarritoConStock();
         renderizarCatalogo();
         renderizarCarrito();
@@ -200,15 +210,40 @@ function mostrarErrorCatalogo(mensaje) {
     }
 }
 
+function iconoPorCategoria(nombreCat) {
+    const n = (nombreCat || '').toLowerCase();
+    if (n.includes('suplement')) return 'bi-lightning-charge-fill';
+    if (n.includes('ropa')) return 'bi-person-arms-up';
+    if (n.includes('material') || n.includes('equipo')) return 'bi-shield-check';
+    return 'bi-box-seam-fill';
+}
+
+function renderizarFiltrosCategorias() {
+    if (!categoryFilters) return;
+    const buttons = [
+        `<button type="button" class="filter-pill ${activeCategory === 'all' ? 'active' : ''}" data-category="all">
+            <i class="bi bi-grid-fill me-1"></i> Todo
+        </button>`,
+        ...catalogCategories.map((cat) => `
+            <button type="button" class="filter-pill ${String(activeCategory) === String(cat.id_categoria) ? 'active' : ''}" data-category="${cat.id_categoria}">
+                <i class="bi ${iconoPorCategoria(cat.nombre)} me-1"></i> ${escapeHtml(cat.nombre)}
+            </button>
+        `),
+    ];
+    categoryFilters.innerHTML = buttons.join('');
+}
+
 function renderizarCatalogo() {
     if (!productGrid) return;
 
     const filtrados = catalogProducts.filter((p) => {
-        const matchCat = activeCategory === 'all' || p.categoria === activeCategory;
+        const matchCat = activeCategory === 'all' || String(p.id_categoria) === String(activeCategory);
         const matchQuery = !searchTerm
-            || p.nombre.toLowerCase().includes(searchTerm)
-            || p.marca.toLowerCase().includes(searchTerm)
-            || p.descripcion.toLowerCase().includes(searchTerm);
+            || (p.nombre || '').toLowerCase().includes(searchTerm)
+            || (p.marca || '').toLowerCase().includes(searchTerm)
+            || (p.codigo || '').toLowerCase().includes(searchTerm)
+            || (p.categoria_nombre || '').toLowerCase().includes(searchTerm)
+            || (p.descripcion || '').toLowerCase().includes(searchTerm);
         return matchCat && matchQuery;
     });
 
@@ -231,32 +266,50 @@ function renderizarCatalogo() {
 
     productGrid.innerHTML = filtrados.map((p) => {
         const agotado = p.stock <= 0;
+        const pocoStock = !agotado && p.stock <= p.stock_minimo;
         const badgeHtml = agotado
             ? '<span class="product-tag-badge out">Agotado</span>'
-            : (p.tag ? `<span class="product-tag-badge">${escapeHtml(p.tag)}</span>` : '');
-        const oldPriceHtml = (p.precio_anterior && p.precio_anterior > p.precio)
-            ? `<span class="product-old-price">$${p.precio_anterior.toFixed(2)}</span>`
+            : pocoStock
+                ? '<span class="product-tag-badge">Últimas und.</span>'
+                : `<span class="product-tag-badge">${escapeHtml(p.codigo || p.categoria_nombre)}</span>`;
+
+        const visualHtml = p.imagen
+            ? `<img src="assets/img/productos/${encodeURIComponent(p.imagen)}" alt="${escapeHtml(p.nombre)}" class="product-card-photo">`
+            : `<div class="product-icon-wrap"><i class="bi ${escapeHtml(p.icono)}"></i></div>`;
+
+        const attrs = [
+            p.presentacion ? p.presentacion : null,
+            p.sabor ? `Sabor: ${p.sabor}` : null,
+            p.talla ? `Talla: ${p.talla}` : null,
+            p.color ? `Color: ${p.color}` : null,
+        ].filter(Boolean);
+
+        const attrsHtml = attrs.length
+            ? `<div class="product-attr-chips">${attrs.map((a) => `<span class="product-attr-chip">${escapeHtml(a)}</span>`).join('')}</div>`
             : '';
+
+        const descText = p.descripcion
+            ? p.descripcion
+            : `${p.categoria_nombre || 'Producto'} disponible en PRIME FITNESS.`;
 
         return `
             <div class="col-12 col-sm-6 col-lg-4 col-xl-3">
                 <article class="product-card ${agotado ? 'out-of-stock' : ''}">
-                    <div class="product-card-visual">
+                    <div class="product-card-visual ${p.imagen ? 'p-0' : ''}">
                         ${badgeHtml}
                         <span class="product-stock-badge">Stock: ${p.stock}</span>
-                        <div class="product-icon-wrap">
-                            <i class="bi ${escapeHtml(p.icono || 'bi-bag-heart-fill')}"></i>
-                        </div>
+                        ${visualHtml}
                     </div>
                     <div class="product-card-body">
-                        <div class="product-brand">${escapeHtml(p.marca)}</div>
+                        <div class="product-brand">${escapeHtml(p.marca || p.categoria_nombre)}</div>
                         <h6 class="product-title">${escapeHtml(p.nombre)}</h6>
-                        <p class="product-desc">${escapeHtml(p.descripcion)}</p>
+                        ${attrsHtml}
+                        <p class="product-desc">${escapeHtml(descText)}</p>
                         <div class="product-price-row">
                             <div>
                                 <span class="product-price">$${p.precio.toFixed(2)}</span>
-                                ${oldPriceHtml}
                             </div>
+                            <small class="text-muted">${escapeHtml(p.categoria_nombre || '')}</small>
                         </div>
                         <button type="button"
                                 class="btn ${agotado ? 'btn-secondary' : 'btn-primary-custom'} w-100 btn-sm rounded-3"
@@ -465,9 +518,10 @@ function renderizarCarrito() {
     if (cartItemsContainer) {
         cartItemsContainer.innerHTML = lines.map((item) => `
             <div class="cart-item-row">
-                <div class="cart-item-icon">
-                    <i class="bi ${escapeHtml(item.icono || 'bi-bag-heart-fill')}"></i>
-                </div>
+                ${item.imagen
+                    ? `<img src="assets/img/productos/${encodeURIComponent(item.imagen)}" alt="${escapeHtml(item.nombre)}" class="cart-item-thumb">`
+                    : `<div class="cart-item-icon"><i class="bi ${escapeHtml(item.icono || 'bi-box-seam-fill')}"></i></div>`
+                }
                 <div class="flex-grow-1 min-width-0">
                     <div class="text-uppercase fw-bold" style="font-size: 0.68rem; color: #3da870;">
                         ${escapeHtml(item.marca)}
