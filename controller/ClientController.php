@@ -14,10 +14,14 @@ if (session_status() === PHP_SESSION_NONE) {
 // 1. IMPORTACIÓN DE LA BASE DE DATOS Y EL MODELO
 require_once __DIR__ . '/../config/dataBase.php';
 require_once __DIR__ . '/../model/clientModel.php';
+require_once __DIR__ . '/../model/productModel.php';
+require_once __DIR__ . '/../model/orderModel.php';
 
-// 2. INSTANCIACIÓN DE LA CLASE DEL MODELO
+// 2. INSTANCIACIÓN DE LAS CLASES DEL MODELO
 $db = Database::getConnection();
 $clientModel = new ClientModel($db);
+$productModel = new ProductModel($db);
+$orderModel = new OrderModel($db);
 
 // Lectura de datos enviados por AJAX (JSON) o formularios ($_POST)
 $rawInput = file_get_contents('php://input');
@@ -42,12 +46,24 @@ switch ($action) {
         break;
 
     case 'cliente_dashboard':
+    case 'cliente_tienda':
         if (!isset($_SESSION['client'])) {
             header('Location: index.php?action=cliente_login');
             exit;
         }
+        $clientId = (int)$_SESSION['client']['id'];
+        $vistaActiva = ($action === 'cliente_tienda') ? 'tienda' : ($_GET['tab'] ?? 'tienda');
+        if (!in_array($vistaActiva, ['tienda', 'pedidos'], true)) {
+            $vistaActiva = 'tienda';
+        }
         $pedidosSolicitados = 0;
         $historialPedidos = [];
+        try {
+            $pedidosSolicitados = $orderModel->countOrdersByClientId($clientId);
+            $historialPedidos = $orderModel->getOrdersByClientId($clientId);
+        } catch (Throwable $e) {
+            // Mantiene el portal operativo si aún falta ejecutar la migración SQL
+        }
         require_once __DIR__ . '/../view/cliente_dashboard.php';
         break;
 
@@ -98,6 +114,136 @@ switch ($action) {
     case 'cliente_logout':
         unset($_SESSION['client']);
         header('Location: index.php?action=cliente_login');
+        exit;
+
+    // ==========================================
+    // TIENDA Y PEDIDOS DEL PORTAL CLIENTE (AJAX)
+    // ==========================================
+    case 'cliente_productos':
+        header('Content-Type: application/json; charset=UTF-8');
+        if (!isset($_SESSION['client'])) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'message' => 'Sesión de cliente expirada.']);
+            exit;
+        }
+        try {
+            $productos = $productModel->getActiveProducts();
+            http_response_code(200);
+            echo json_encode([
+                'success'   => true,
+                'productos' => $productos
+            ]);
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'No se pudo cargar el catálogo: ' . $e->getMessage()]);
+        }
+        exit;
+
+    case 'cliente_pedidos':
+        header('Content-Type: application/json; charset=UTF-8');
+        if (!isset($_SESSION['client'])) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'message' => 'Sesión de cliente expirada.']);
+            exit;
+        }
+        try {
+            $clientId = (int)$_SESSION['client']['id'];
+            $pedidos = $orderModel->getOrdersByClientId($clientId);
+            http_response_code(200);
+            echo json_encode([
+                'success' => true,
+                'total'   => count($pedidos),
+                'pedidos' => $pedidos
+            ]);
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'No se pudo obtener el historial: ' . $e->getMessage()]);
+        }
+        exit;
+
+    case 'cliente_pedido_detalle':
+        header('Content-Type: application/json; charset=UTF-8');
+        if (!isset($_SESSION['client'])) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'message' => 'Sesión de cliente expirada.']);
+            exit;
+        }
+        $orderId = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+        if ($orderId <= 0) {
+            http_response_code(400);
+            echo json_encode(['success' => false, 'message' => 'ID de pedido inválido.']);
+            exit;
+        }
+        try {
+            $pedido = $orderModel->getOrderDetail($orderId, (int)$_SESSION['client']['id']);
+            if (!$pedido) {
+                http_response_code(404);
+                echo json_encode(['success' => false, 'message' => 'Pedido no encontrado.']);
+                exit;
+            }
+            http_response_code(200);
+            echo json_encode(['success' => true, 'pedido' => $pedido]);
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Error al consultar el pedido: ' . $e->getMessage()]);
+        }
+        exit;
+
+    case 'cliente_crear_pedido':
+        header('Content-Type: application/json; charset=UTF-8');
+        if (!isset($_SESSION['client'])) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'message' => 'Sesión de cliente expirada.']);
+            exit;
+        }
+
+        $clientId = (int)$_SESSION['client']['id'];
+        $clienteNombre = trim($data['cliente_nombre'] ?? ($_SESSION['client']['name'] ?? ''));
+        $telefono = trim($data['telefono'] ?? '');
+        $zona = trim($data['zona'] ?? '');
+        $metodoPago = trim($data['metodo_pago'] ?? '');
+        $direccion = trim($data['direccion'] ?? '');
+        $notas = trim($data['notas'] ?? '');
+        $items = is_array($data['items'] ?? null) ? $data['items'] : [];
+
+        if (empty($clienteNombre) || empty($telefono) || empty($zona) || empty($metodoPago)) {
+            http_response_code(422);
+            echo json_encode(['success' => false, 'message' => 'Completa nombre, teléfono, zona y método de pago.']);
+            exit;
+        }
+
+        if (empty($items)) {
+            http_response_code(422);
+            echo json_encode(['success' => false, 'message' => 'Agrega al menos un producto al carrito antes de enviar el pedido.']);
+            exit;
+        }
+
+        try {
+            $pedido = $orderModel->createOrder($clientId, [
+                'cliente_nombre' => $clienteNombre,
+                'telefono'       => $telefono,
+                'zona'           => $zona,
+                'metodo_pago'    => $metodoPago,
+                'direccion'      => $direccion,
+                'notas'          => $notas,
+            ], $items);
+
+            http_response_code(201);
+            echo json_encode([
+                'success' => true,
+                'message' => '¡Pedido ' . $pedido['codigo'] . ' registrado con éxito!',
+                'pedido'  => $pedido
+            ]);
+        } catch (InvalidArgumentException $e) {
+            http_response_code(422);
+            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+        } catch (RuntimeException $e) {
+            http_response_code(409);
+            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'No se pudo registrar el pedido: ' . $e->getMessage()]);
+        }
         exit;
 
     // ==========================================
