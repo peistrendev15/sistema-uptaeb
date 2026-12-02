@@ -22,6 +22,7 @@ $clientActions = [
     'cliente_crear_pedido',
     'cliente_pedidos',
     'cliente_pedido_detalle',
+    'cliente_estado_cuenta',
     'cliente_listar',
     'cliente_obtener',
     'cliente_registrar',
@@ -37,10 +38,24 @@ $productActions = [
     'producto_destroy'
 ];
 
+$orderActions = [
+    'pedidos',
+    'estado_cuenta',
+    'admin_pedidos_listar',
+    'admin_pedido_detalle',
+    'admin_pedido_catalogos',
+    'admin_pedido_crear',
+    'admin_pedido_estado',
+    'admin_pago_registrar',
+    'admin_estado_cuenta'
+];
+
 if (in_array($action, $clientActions, true)) {
     require_once __DIR__ . '/controller/ClientController.php';
 } elseif (in_array($action, $productActions, true)) {
     require_once __DIR__ . '/controller/productoController.php';
+} elseif (in_array($action, $orderActions, true)) {
+    require_once __DIR__ . '/controller/OrderController.php';
 } else {
     require_once __DIR__ . '/controller/UserController.php';
 }

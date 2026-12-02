@@ -17,6 +17,7 @@ let orderDetailDrawerInstance = null;
 // Referencias DOM - Secciones y Navegación
 const sectionTienda = document.getElementById('sectionTienda');
 const sectionPedidos = document.getElementById('sectionPedidos');
+const sectionEstadoCuenta = document.getElementById('sectionEstadoCuenta');
 const clientPageTitle = document.getElementById('clientPageTitle');
 const navTabs = document.querySelectorAll('[data-client-tab]');
 
@@ -73,10 +74,14 @@ document.addEventListener('DOMContentLoaded', () => {
     initOrdersEvents();
 
     cargarCatalogo();
+    if (!sectionEstadoCuenta?.classList.contains('d-none')) {
+        cargarEstadoCuentaCliente();
+    }
+    document.getElementById('btnRefreshAccount')?.addEventListener('click', cargarEstadoCuentaCliente);
 });
 
 /* ==========================================
-   NAVEGACIÓN ENTRE TIENDA Y MIS PEDIDOS
+   NAVEGACIÓN ENTRE TIENDA, MIS PEDIDOS Y ESTADO DE CUENTA
    ========================================== */
 function initNavigation() {
     navTabs.forEach((link) => {
@@ -94,17 +99,26 @@ function initNavigation() {
 
 function cambiarSeccion(tab) {
     const esPedidos = tab === 'pedidos';
-    sectionTienda?.classList.toggle('d-none', esPedidos);
+    const esEstadoCuenta = tab === 'estado_cuenta';
+    const esTienda = !esPedidos && !esEstadoCuenta;
+
+    sectionTienda?.classList.toggle('d-none', !esTienda);
     sectionPedidos?.classList.toggle('d-none', !esPedidos);
+    sectionEstadoCuenta?.classList.toggle('d-none', !esEstadoCuenta);
 
     navTabs.forEach((link) => {
         link.classList.toggle('active', link.getAttribute('data-client-tab') === tab);
     });
 
     if (clientPageTitle) {
-        clientPageTitle.textContent = esPedidos
-            ? 'Mi Historial de Pedidos'
-            : 'Catálogo y Toma de Pedidos';
+        if (esPedidos) {
+            clientPageTitle.textContent = 'Mi Historial de Pedidos';
+        } else if (esEstadoCuenta) {
+            clientPageTitle.textContent = 'Mi Estado de Cuenta';
+            cargarEstadoCuentaCliente();
+        } else {
+            clientPageTitle.textContent = 'Catálogo y Toma de Pedidos';
+        }
     }
 
     // Cerrar sidebar móvil si está abierto
@@ -724,7 +738,12 @@ function renderizarPedidos(pedidos) {
                 <small class="text-muted">${escapeHtml(ped.metodo_pago)}</small>
             </td>
             <td class="small text-muted">${formatearFecha(ped.created_at)}</td>
-            <td class="fw-bold text-dark">$${parseFloat(ped.total || 0).toFixed(2)}</td>
+            <td class="fw-bold text-dark">
+                <div>$${parseFloat(ped.total || 0).toFixed(2)}</div>
+                <small class="${parseFloat(ped.saldo_pendiente || 0) > 0 ? 'text-danger' : 'text-success'}">
+                    ${escapeHtml(ped.estado_pago || 'Pendiente')}
+                </small>
+            </td>
             <td class="text-end pe-4">
                 <span class="badge rounded-pill bg-success bg-opacity-10 text-success px-3 py-2">
                     ${escapeHtml(ped.estado)}
@@ -763,8 +782,19 @@ async function verDetallePedido(orderId) {
             </div>
         `).join('');
 
+        const pagosHtml = (p.pagos || []).length > 0
+            ? (p.pagos || []).map(pg => `
+                <div class="d-flex justify-content-between align-items-center py-2 border-bottom">
+                    <div>
+                        <div class="fw-semibold text-success small">+$${parseFloat(pg.monto).toFixed(2)} · ${escapeHtml(pg.metodo_pago)}</div>
+                        <small class="text-muted">${formatearFecha(pg.fecha_pago)}${pg.referencia ? ` · Ref: ${escapeHtml(pg.referencia)}` : ''}</small>
+                    </div>
+                </div>
+            `).join('')
+            : '<div class="small text-muted py-2">No se han registrado abonos para este pedido aún.</div>';
+
         orderDetailBody.innerHTML = `
-            <div class="drawer-section-title">Datos de Entrega</div>
+            <div class="drawer-section-title">Datos de Entrega y Logística</div>
             <div class="info-grid mb-4">
                 <div class="info-box">
                     <span class="info-label">Cliente</span>
@@ -782,6 +812,14 @@ async function verDetallePedido(orderId) {
                     <span class="info-label">Método de Pago</span>
                     <span class="info-value">${escapeHtml(p.metodo_pago)}</span>
                 </div>
+                <div class="info-box">
+                    <span class="info-label">Fecha Despacho</span>
+                    <span class="info-value">${p.fecha_despacho ? formatearFecha(p.fecha_despacho) : 'Pendiente'}</span>
+                </div>
+                <div class="info-box">
+                    <span class="info-label">Fecha Entrega</span>
+                    <span class="info-value">${p.fecha_entrega ? formatearFecha(p.fecha_entrega) : 'Pendiente'}</span>
+                </div>
                 ${p.direccion ? `
                 <div class="info-box full-width">
                     <span class="info-label">Dirección</span>
@@ -794,16 +832,101 @@ async function verDetallePedido(orderId) {
                 </div>` : ''}
             </div>
 
-            <div class="drawer-section-title">Productos Solicitados</div>
-            <div class="mb-3">${itemsHtml}</div>
-
-            <div class="d-flex justify-content-between align-items-center pt-2">
-                <span class="fw-bold text-muted">TOTAL DEL PEDIDO</span>
-                <h4 class="mb-0 fw-bold text-dark">$${parseFloat(p.total).toFixed(2)}</h4>
+            <div class="drawer-section-title">Resumen Financiero</div>
+            <div class="info-grid mb-4">
+                <div class="info-box">
+                    <span class="info-label">Total</span>
+                    <span class="info-value">$${parseFloat(p.total || 0).toFixed(2)}</span>
+                </div>
+                <div class="info-box">
+                    <span class="info-label">Abonado</span>
+                    <span class="info-value text-success">$${parseFloat(p.monto_pagado || 0).toFixed(2)}</span>
+                </div>
+                <div class="info-box">
+                    <span class="info-label">Saldo Pendiente</span>
+                    <span class="info-value ${parseFloat(p.saldo_pendiente || 0) > 0 ? 'text-danger' : 'text-success'}">$${parseFloat(p.saldo_pendiente || 0).toFixed(2)}</span>
+                </div>
+                <div class="info-box">
+                    <span class="info-label">Estado Pago</span>
+                    <span class="info-value">${escapeHtml(p.estado_pago || 'Pendiente')}</span>
+                </div>
             </div>
+
+            <div class="drawer-section-title">Productos Solicitados</div>
+            <div class="mb-4">${itemsHtml}</div>
+
+            <div class="drawer-section-title">Pagos / Abonos Registrados</div>
+            <div class="mb-3">${pagosHtml}</div>
         `;
     } catch (e) {
         orderDetailBody.innerHTML = '<div class="alert alert-danger">Error de conexión al consultar el detalle.</div>';
+    }
+}
+
+async function cargarEstadoCuentaCliente() {
+    try {
+        const res = await fetch(`${CLIENT_API_URL}?action=cliente_estado_cuenta`);
+        const data = await res.json();
+        if (!data.success || !data.estado_cuenta) return;
+
+        const ec = data.estado_cuenta;
+        const r = ec.resumen || {};
+
+        const elFact = document.getElementById('cliEcFacturado');
+        const elPag = document.getElementById('cliEcPagado');
+        const elSal = document.getElementById('cliEcSaldo');
+        const elSald = document.getElementById('cliEcSaldados');
+
+        if (elFact) elFact.textContent = `$${parseFloat(r.total_facturado || 0).toFixed(2)}`;
+        if (elPag) elPag.textContent = `$${parseFloat(r.total_pagado || 0).toFixed(2)}`;
+        if (elSal) elSal.textContent = `$${parseFloat(r.saldo_pendiente || 0).toFixed(2)}`;
+        if (elSald) elSald.textContent = `${r.pedidos_saldados || 0} / ${r.pedidos_pendientes_pago || 0}`;
+
+        const pedBody = document.getElementById('cliEcPedidosBody');
+        if (pedBody) {
+            const peds = ec.pedidos || [];
+            if (peds.length === 0) {
+                pedBody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">No tienes pedidos registrados.</td></tr>';
+            } else {
+                pedBody.innerHTML = peds.map(p => {
+                    const cls = p.estado_pago === 'Saldada'
+                        ? 'bg-success bg-opacity-15 text-success'
+                        : (p.estado_pago === 'Abonado' ? 'bg-warning bg-opacity-25 text-dark' : 'bg-danger bg-opacity-15 text-danger');
+                    return `
+                        <tr>
+                            <td class="ps-4 fw-bold"><code>${escapeHtml(p.codigo)}</code></td>
+                            <td class="small text-muted">${formatearFecha(p.created_at)}</td>
+                            <td class="fw-semibold">$${parseFloat(p.total || 0).toFixed(2)}</td>
+                            <td class="text-success fw-semibold">$${parseFloat(p.monto_pagado || 0).toFixed(2)}</td>
+                            <td class="${parseFloat(p.saldo_pendiente || 0) > 0 ? 'text-danger fw-bold' : 'text-muted'}">$${parseFloat(p.saldo_pendiente || 0).toFixed(2)}</td>
+                            <td><span class="badge rounded-pill ${cls} px-2 py-1">${escapeHtml(p.estado_pago)}</span></td>
+                            <td class="text-end pe-4"><span class="badge rounded-pill bg-light text-dark border px-2 py-1">${escapeHtml(p.estado)}</span></td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+        }
+
+        const pagBody = document.getElementById('cliEcPagosBody');
+        if (pagBody) {
+            const pgs = ec.pagos || [];
+            if (pgs.length === 0) {
+                pagBody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">No tienes pagos registrados aún.</td></tr>';
+            } else {
+                pagBody.innerHTML = pgs.map(pg => `
+                    <tr>
+                        <td class="ps-4 small text-muted">${formatearFecha(pg.fecha_pago)}</td>
+                        <td><code>${escapeHtml(pg.pedido_codigo)}</code></td>
+                        <td class="small">${escapeHtml(pg.metodo_pago)}</td>
+                        <td class="small">${pg.referencia ? `<code>${escapeHtml(pg.referencia)}</code>` : '--'}</td>
+                        <td class="small text-muted">${escapeHtml(pg.observacion || '--')}</td>
+                        <td class="text-end pe-4 fw-bold text-success">+$${parseFloat(pg.monto || 0).toFixed(2)}</td>
+                    </tr>
+                `).join('');
+            }
+        }
+    } catch (e) {
+        // Silencioso si hay error puntual
     }
 }
 

@@ -78,6 +78,12 @@ if (!empty($historialPedidos)) {
                     <span class="badge rounded-pill bg-light text-dark" id="sidebarOrdersBadge"><?= (int)($pedidosSolicitados ?? 0) ?></span>
                 </a>
             </li>
+            <li class="nav-item">
+                <a class="nav-link <?= $vistaActiva === 'estado_cuenta' ? 'active' : '' ?>" href="#estado_cuenta" data-client-tab="estado_cuenta">
+                    <i class="bi bi-wallet2"></i>
+                    <span>Estado de Cuenta</span>
+                </a>
+            </li>
         </ul>
 
         <!-- Botón Salir -->
@@ -98,7 +104,7 @@ if (!empty($historialPedidos)) {
                     <i class="bi bi-list"></i>
                 </button>
                 <h5 class="page-title" id="clientPageTitle">
-                    <?= $vistaActiva === 'pedidos' ? 'Mi Historial de Pedidos' : 'Catálogo y Toma de Pedidos' ?>
+                    <?= $vistaActiva === 'pedidos' ? 'Mi Historial de Pedidos' : ($vistaActiva === 'estado_cuenta' ? 'Mi Estado de Cuenta' : 'Catálogo y Toma de Pedidos') ?>
                 </h5>
             </div>
             <div class="d-flex align-items-center gap-2 gap-sm-3">
@@ -288,7 +294,10 @@ if (!empty($historialPedidos)) {
                                                             <?= date('d/m/Y h:i A', strtotime($ped['created_at'])) ?>
                                                         </td>
                                                         <td class="fw-bold text-dark">
-                                                            $<?= number_format((float)$ped['total'], 2) ?>
+                                                            <div>$<?= number_format((float)$ped['total'], 2) ?></div>
+                                                            <small class="<?= (float)($ped['saldo_pendiente'] ?? 0) > 0 ? 'text-danger' : 'text-success' ?>">
+                                                                <?= htmlspecialchars($ped['estado_pago'] ?? 'Pendiente') ?>
+                                                            </small>
                                                         </td>
                                                         <td class="text-end pe-4">
                                                             <span class="badge rounded-pill bg-success bg-opacity-10 text-success px-3 py-2">
@@ -302,6 +311,130 @@ if (!empty($historialPedidos)) {
                                     </table>
                                 </div>
                             </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==========================================
+                 SECCIÓN 3: ESTADO DE CUENTA DEL CLIENTE
+                 ========================================== -->
+            <section id="sectionEstadoCuenta" class="<?= $vistaActiva === 'estado_cuenta' ? '' : 'd-none' ?>">
+                <?php $ecResumen = $estadoCuenta['resumen'] ?? []; ?>
+                <div class="row g-3 mb-4">
+                    <div class="col-6 col-xl-3">
+                        <div class="card h-100 mb-0">
+                            <div class="stat-card">
+                                <div class="icon-big icon-info">
+                                    <i class="bi bi-receipt"></i>
+                                </div>
+                                <div class="stat-info">
+                                    <h6>Total Facturado</h6>
+                                    <h3 id="cliEcFacturado">$<?= number_format((float)($ecResumen['total_facturado'] ?? 0), 2) ?></h3>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-xl-3">
+                        <div class="card h-100 mb-0">
+                            <div class="stat-card">
+                                <div class="icon-big icon-success">
+                                    <i class="bi bi-cash-coin"></i>
+                                </div>
+                                <div class="stat-info">
+                                    <h6>Total Abonado</h6>
+                                    <h3 id="cliEcPagado">$<?= number_format((float)($ecResumen['total_pagado'] ?? 0), 2) ?></h3>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-xl-3">
+                        <div class="card h-100 mb-0">
+                            <div class="stat-card">
+                                <div class="icon-big icon-danger">
+                                    <i class="bi bi-exclamation-circle"></i>
+                                </div>
+                                <div class="stat-info">
+                                    <h6>Saldo Pendiente</h6>
+                                    <h3 id="cliEcSaldo">$<?= number_format((float)($ecResumen['saldo_pendiente'] ?? 0), 2) ?></h3>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-6 col-xl-3">
+                        <div class="card h-100 mb-0">
+                            <div class="stat-card">
+                                <div class="icon-big icon-warning">
+                                    <i class="bi bi-patch-check-fill"></i>
+                                </div>
+                                <div class="stat-info">
+                                    <h6>Saldados / Pend.</h6>
+                                    <h3 id="cliEcSaldados"><?= (int)($ecResumen['pedidos_saldados'] ?? 0) ?> / <?= (int)($ecResumen['pedidos_pendientes_pago'] ?? 0) ?></h3>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tabla de Saldos por Pedido -->
+                <div class="card shadow-sm border-0 rounded-4 mb-4">
+                    <div class="card-header bg-white py-3 border-bottom d-flex justify-content-between align-items-center">
+                        <div>
+                            <h6 class="mb-0 fw-bold text-dark">
+                                <i class="bi bi-wallet2 me-2 text-primary"></i>Resumen Financiero de Mis Pedidos
+                            </h6>
+                            <small class="text-muted">Consulta el total, monto abonado y saldo pendiente de cada pedido</small>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-secondary rounded-3" id="btnRefreshAccount">
+                            <i class="bi bi-arrow-clockwise me-1"></i> Actualizar
+                        </button>
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead>
+                                    <tr>
+                                        <th class="ps-4">CÓDIGO</th>
+                                        <th>FECHA</th>
+                                        <th>TOTAL</th>
+                                        <th>ABONADO</th>
+                                        <th>SALDO</th>
+                                        <th>ESTADO PAGO</th>
+                                        <th class="text-end pe-4">ESTADO PEDIDO</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="cliEcPedidosBody">
+                                    <tr><td colspan="7" class="text-center py-4 text-muted">Cargando estado de cuenta...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tabla de Pagos Realizados -->
+                <div class="card shadow-sm border-0 rounded-4">
+                    <div class="card-header bg-white py-3 border-bottom">
+                        <h6 class="mb-0 fw-bold text-dark">
+                            <i class="bi bi-clock-history me-2 text-success"></i>Mis Pagos y Abonos Registrados
+                        </h6>
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead>
+                                    <tr>
+                                        <th class="ps-4">FECHA PAGO</th>
+                                        <th>PEDIDO</th>
+                                        <th>MÉTODO</th>
+                                        <th>REFERENCIA</th>
+                                        <th>OBSERVACIÓN</th>
+                                        <th class="text-end pe-4">MONTO</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="cliEcPagosBody">
+                                    <tr><td colspan="6" class="text-center py-4 text-muted">Cargando historial de pagos...</td></tr>
+                                </tbody>
+                            </table>
                         </div>
                     </div>
                 </div>
