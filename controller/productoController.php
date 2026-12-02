@@ -5,7 +5,7 @@ ini_set('display_startup_errors', '1');
 error_reporting(E_ALL);
 
 if (!class_exists('Database')) {
-    foreach ([__DIR__ . '/../config/Database.php', __DIR__ . '/../config/conexion.php'] as $dbFile) {
+    foreach ([__DIR__ . '/../config/Databagit add config/database.sql && git commit -m "chore: agregar config/database.sql"se.php', __DIR__ . '/../config/conexion.php'] as $dbFile) {
         if (file_exists($dbFile)) {
             require_once $dbFile;
             break;
