@@ -17,6 +17,11 @@ $clientActions = [
     'cliente_login',
     'cliente_login_auth',
     'cliente_dashboard',
+    'cliente_tienda',
+    'cliente_productos',
+    'cliente_crear_pedido',
+    'cliente_pedidos',
+    'cliente_pedido_detalle',
     'cliente_listar',
     'cliente_obtener',
     'cliente_registrar',
@@ -25,8 +30,17 @@ $clientActions = [
     'cliente_logout'
 ];
 
+$productActions = [
+    'productos',
+    'producto_store',
+    'producto_update',
+    'producto_destroy'
+];
+
 if (in_array($action, $clientActions, true)) {
     require_once __DIR__ . '/controller/ClientController.php';
+} elseif (in_array($action, $productActions, true)) {
+    require_once __DIR__ . '/controller/productoController.php';
 } else {
     require_once __DIR__ . '/controller/UserController.php';
 }

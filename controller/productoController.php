@@ -5,7 +5,11 @@ ini_set('display_startup_errors', '1');
 error_reporting(E_ALL);
 
 if (!class_exists('Database')) {
+<<<<<<< HEAD
     foreach ([__DIR__ . '/../config/Databagit add config/database.sql && git commit -m "chore: agregar config/database.sql"se.php', __DIR__ . '/../config/conexion.php'] as $dbFile) {
+=======
+    foreach ([__DIR__ . '/../config/dataBase.php', __DIR__ . '/../config/Database.php', __DIR__ . '/../config/conexion.php'] as $dbFile) {
+>>>>>>> upstream/feat/clientes
         if (file_exists($dbFile)) {
             require_once $dbFile;
             break;
@@ -13,8 +17,13 @@ if (!class_exists('Database')) {
     }
 }
 
-if (!class_exists('ProductoModel') && file_exists(__DIR__ . '/../model/ProductoModel.php')) {
-    require_once __DIR__ . '/../model/ProductoModel.php';
+if (!class_exists('ProductoModel')) {
+    foreach ([__DIR__ . '/../model/productoModel.php', __DIR__ . '/../model/ProductoModel.php'] as $modelFile) {
+        if (file_exists($modelFile)) {
+            require_once $modelFile;
+            break;
+        }
+    }
 }
 
 class ProductoController
@@ -194,3 +203,28 @@ class ProductoController
         }
     }
 }
+
+// Despacho de rutas cuando se accede mediante index.php?action=producto*
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+if (!isset($_SESSION['user'])) {
+    header('Location: index.php?action=login');
+    exit;
+}
+
+$productoController = new ProductoController(Database::getConnection());
+$productoAction = $_GET['action'] ?? $_POST['action'] ?? 'productos';
+$productoId = isset($_GET['id']) ? (int) $_GET['id'] : (int) ($_POST['id'] ?? 0);
+$feedback = [];
+
+if ($productoAction === 'producto_store' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $feedback = $productoController->store($_POST, $_FILES);
+} elseif ($productoAction === 'producto_update' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $feedback = $productoController->update($productoId, $_POST, $_FILES);
+} elseif ($productoAction === 'producto_destroy' && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    $feedback = $productoController->destroy($productoId);
+}
+
+$productoController->index($feedback);

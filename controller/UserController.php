@@ -15,11 +15,13 @@ if (session_status() === PHP_SESSION_NONE) {
 require_once __DIR__ . '/../config/dataBase.php';
 require_once __DIR__ . '/../model/userModel.php';
 require_once __DIR__ . '/../model/clientModel.php';
+require_once __DIR__ . '/../model/orderModel.php';
 
 // 2. INSTANCIACIÓN DE LAS CLASES DEL MODELO
 $db = Database::getConnection();
 $userModel = new UserModel($db);
 $clientModel = new ClientModel($db);
+$orderModel = new OrderModel($db);
 
 // Lectura de datos enviados por AJAX (JSON) o formularios ($_POST)
 $rawInput = file_get_contents('php://input');
@@ -65,9 +67,15 @@ switch ($action) {
         $usuarios = $userModel->getUsers();
         $totalUsuarios = count($usuarios);
         $totalClientes = $clientModel->countClients();
-        $totalPedidos = 0;
-        $ingresosMes = 0;
-        $ingresosTotales = 0;
+        $orderStats = ['total_pedidos' => 0, 'ingresos_mes' => 0, 'ingresos_totales' => 0];
+        try {
+            $orderStats = $orderModel->getGlobalStats();
+        } catch (Throwable $e) {
+            // Si aún no se ha migrado la tabla pedidos, conserva 0 sin romper el panel
+        }
+        $totalPedidos = $orderStats['total_pedidos'];
+        $ingresosMes = $orderStats['ingresos_mes'];
+        $ingresosTotales = $orderStats['ingresos_totales'];
 
         require_once __DIR__ . '/../view/inicio.php';
         break;
