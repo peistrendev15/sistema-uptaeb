@@ -80,6 +80,22 @@
                     <span>Productos</span>
                 </a>
             </li>
+
+            <!-- MÓDULO 5: PEDIDOS -->
+            <li class="nav-item">
+                <a class="nav-link" href="index.php?action=pedidos">
+                    <i class="bi bi-bag-check-fill"></i>
+                    <span>Pedidos</span>
+                </a>
+            </li>
+
+            <!-- MÓDULO 6: ESTADO DE CUENTA -->
+            <li class="nav-item">
+                <a class="nav-link" href="index.php?action=estado_cuenta">
+                    <i class="bi bi-wallet2"></i>
+                    <span>Estado de Cuenta</span>
+                </a>
+            </li>
         </ul>
 
         <!-- Botón Salir al pie del Sidebar -->

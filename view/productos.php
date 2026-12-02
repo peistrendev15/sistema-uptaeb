@@ -390,6 +390,12 @@ $abrirPanelInicial = $editando || (!empty($alerta) && ($alerta['tipo'] ?? '') ==
                 <a href="index.php?action=productos" class="pf-nav-link active">
                     <i class="bi bi-box-seam"></i> Productos
                 </a>
+                <a href="index.php?action=pedidos" class="pf-nav-link">
+                    <i class="bi bi-bag-check"></i> Pedidos
+                </a>
+                <a href="index.php?action=estado_cuenta" class="pf-nav-link">
+                    <i class="bi bi-wallet2"></i> Estado de Cuenta
+                </a>
             </nav>
         </div>
 

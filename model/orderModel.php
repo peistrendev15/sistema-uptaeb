@@ -2,8 +2,8 @@
 require_once __DIR__ . '/OrderModelInterface.php';
 
 /**
- * Modelo de Pedidos con transacciones PDO en MySQL.
- * Principio SRP: Encapsula la persistencia y consulta de 'pedidos' y 'pedido_items'.
+ * Modelo de Pedidos y Pagos con transacciones PDO en MySQL.
+ * Principio SRP: Encapsula la persistencia y consulta de 'pedidos', 'pedido_items' y 'pagos'.
  * Principio DIP: Recibe la conexión PDO por constructor.
  */
 class OrderModel implements OrderModelInterface {
@@ -15,7 +15,7 @@ class OrderModel implements OrderModelInterface {
 
     /**
      * Registra un pedido completo en una transacción atómica, valida y descuenta stock,
-     * y calcula precios desde BD para garantizar integridad.
+     * y calcula precios y saldo inicial desde BD para garantizar integridad.
      */
     public function createOrder(int $clientId, array $orderData, array $items): array {
         if (empty($items)) {
@@ -40,7 +40,7 @@ class OrderModel implements OrderModelInterface {
                 $qty = (int)($item['qty'] ?? 0);
 
                 if ($productId <= 0 || $qty <= 0) {
-                    throw new InvalidArgumentException('Producto o cantidad inválida en el carrito.');
+                    throw new InvalidArgumentException('Producto o cantidad inválida en el pedido.');
                 }
 
                 $selectProduct->execute([':id' => $productId]);
@@ -71,21 +71,31 @@ class OrderModel implements OrderModelInterface {
             }
 
             $codigo = 'PF-' . date('ymd') . '-' . random_int(1000, 9999);
+            $estadoInicial = !empty($orderData['estado']) && in_array($orderData['estado'], ['Pendiente', 'Confirmado'], true)
+                ? $orderData['estado']
+                : 'Pendiente';
 
             $insertOrder = $this->db->prepare(
-                "INSERT INTO pedidos (codigo, cliente_id, cliente_nombre, telefono, zona, metodo_pago, direccion, notas, total, estado)
-                 VALUES (:codigo, :cliente_id, :cliente_nombre, :telefono, :zona, :metodo_pago, :direccion, :notas, :total, 'Pendiente')"
+                "INSERT INTO pedidos (
+                    codigo, cliente_id, cliente_nombre, telefono, zona, metodo_pago,
+                    direccion, notas, total, monto_pagado, saldo_pendiente, estado_pago, estado
+                 ) VALUES (
+                    :codigo, :cliente_id, :cliente_nombre, :telefono, :zona, :metodo_pago,
+                    :direccion, :notas, :total, 0.00, :saldo_pendiente, 'Pendiente', :estado
+                 )"
             );
             $insertOrder->execute([
-                ':codigo'         => $codigo,
-                ':cliente_id'     => $clientId,
-                ':cliente_nombre' => $orderData['cliente_nombre'],
-                ':telefono'       => $orderData['telefono'],
-                ':zona'           => $orderData['zona'],
-                ':metodo_pago'    => $orderData['metodo_pago'],
-                ':direccion'      => $orderData['direccion'] ?: null,
-                ':notas'          => $orderData['notas'] ?: null,
-                ':total'          => $total,
+                ':codigo'          => $codigo,
+                ':cliente_id'      => $clientId,
+                ':cliente_nombre'  => $orderData['cliente_nombre'],
+                ':telefono'        => $orderData['telefono'],
+                ':zona'            => $orderData['zona'],
+                ':metodo_pago'     => $orderData['metodo_pago'],
+                ':direccion'       => $orderData['direccion'] ?: null,
+                ':notas'           => $orderData['notas'] ?: null,
+                ':total'           => $total,
+                ':saldo_pendiente' => $total,
+                ':estado'          => $estadoInicial,
             ]);
 
             $orderId = (int)$this->db->lastInsertId();
@@ -118,11 +128,14 @@ class OrderModel implements OrderModelInterface {
             $this->db->commit();
 
             return [
-                'id'     => $orderId,
-                'codigo' => $codigo,
-                'total'  => $total,
-                'estado' => 'Pendiente',
-                'items'  => $normalizedItems,
+                'id'              => $orderId,
+                'codigo'          => $codigo,
+                'total'           => $total,
+                'monto_pagado'    => 0.00,
+                'saldo_pendiente' => $total,
+                'estado_pago'     => 'Pendiente',
+                'estado'          => $estadoInicial,
+                'items'           => $normalizedItems,
             ];
         } catch (Throwable $e) {
             if ($this->db->inTransaction()) {
@@ -132,10 +145,11 @@ class OrderModel implements OrderModelInterface {
         }
     }
 
-    /** Lista los pedidos de un cliente con resumen de ítems */
+    /** Lista los pedidos de un cliente con resumen de ítems y estado de pago/despacho */
     public function getOrdersByClientId(int $clientId): array {
         $sql = "SELECT p.id, p.codigo, p.cliente_nombre, p.telefono, p.zona, p.metodo_pago,
-                       p.direccion, p.total, p.estado, p.created_at,
+                       p.direccion, p.total, p.monto_pagado, p.saldo_pendiente, p.estado_pago,
+                       p.estado, p.fecha_despacho, p.fecha_entrega, p.nota_despacho, p.created_at,
                        COALESCE(SUM(pi.cantidad), 0) AS total_items,
                        GROUP_CONCAT(CONCAT(pi.cantidad, 'x ', pi.producto_nombre) SEPARATOR ', ') AS resumen
                 FROM pedidos p
@@ -148,9 +162,11 @@ class OrderModel implements OrderModelInterface {
         return $stmt->fetchAll();
     }
 
-    /** Obtiene un pedido y sus líneas validando pertenencia al cliente */
+    /** Obtiene un pedido y sus líneas + pagos validando pertenencia al cliente */
     public function getOrderDetail(int $orderId, int $clientId): ?array {
-        $sql = "SELECT id, codigo, cliente_id, cliente_nombre, telefono, zona, metodo_pago, direccion, notas, total, estado, created_at
+        $sql = "SELECT id, codigo, cliente_id, cliente_nombre, telefono, zona, metodo_pago,
+                       direccion, notas, total, monto_pagado, saldo_pendiente, estado_pago,
+                       estado, fecha_despacho, fecha_entrega, nota_despacho, created_at
                 FROM pedidos
                 WHERE id = :id AND cliente_id = :cliente_id
                 LIMIT 1";
@@ -162,16 +178,323 @@ class OrderModel implements OrderModelInterface {
             return null;
         }
 
-        $itemsStmt = $this->db->prepare(
-            "SELECT id, producto_id, marca, producto_nombre, cantidad, precio_unitario, subtotal
-             FROM pedido_items
-             WHERE pedido_id = :pedido_id
-             ORDER BY id ASC"
-        );
-        $itemsStmt->execute([':pedido_id' => $orderId]);
-        $order['items'] = $itemsStmt->fetchAll();
+        return $this->hydrateOrderRelations($order);
+    }
 
-        return $order;
+    /** Lista todos los pedidos para el panel administrativo (Encargado) */
+    public function getAllOrders(?string $estado = null, ?string $estadoPago = null): array {
+        $where = [];
+        $params = [];
+
+        if (!empty($estado)) {
+            $where[] = "p.estado = :estado";
+            $params[':estado'] = $estado;
+        }
+
+        if (!empty($estadoPago)) {
+            $where[] = "p.estado_pago = :estado_pago";
+            $params[':estado_pago'] = $estadoPago;
+        }
+
+        $whereSql = !empty($where) ? 'WHERE ' . implode(' AND ', $where) : '';
+
+        $sql = "SELECT p.id, p.codigo, p.cliente_id, p.cliente_nombre, c.email AS cliente_email,
+                       p.telefono, p.zona, p.metodo_pago, p.direccion, p.notas,
+                       p.total, p.monto_pagado, p.saldo_pendiente, p.estado_pago, p.estado,
+                       p.fecha_despacho, p.fecha_entrega, p.nota_despacho, p.created_at,
+                       COALESCE(SUM(pi.cantidad), 0) AS total_items,
+                       GROUP_CONCAT(CONCAT(pi.cantidad, 'x ', pi.producto_nombre) SEPARATOR ', ') AS resumen
+                FROM pedidos p
+                LEFT JOIN clientes c ON c.id = p.cliente_id
+                LEFT JOIN pedido_items pi ON pi.pedido_id = p.id
+                {$whereSql}
+                GROUP BY p.id
+                ORDER BY p.id DESC";
+
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll();
+    }
+
+    /** Obtiene el detalle completo de un pedido para el Encargado (Admin) */
+    public function getOrderDetailAdmin(int $orderId): ?array {
+        $sql = "SELECT p.id, p.codigo, p.cliente_id, p.cliente_nombre, c.email AS cliente_email,
+                       p.telefono, p.zona, p.metodo_pago, p.direccion, p.notas,
+                       p.total, p.monto_pagado, p.saldo_pendiente, p.estado_pago, p.estado,
+                       p.fecha_despacho, p.fecha_entrega, p.nota_despacho, p.created_at
+                FROM pedidos p
+                LEFT JOIN clientes c ON c.id = p.cliente_id
+                WHERE p.id = :id
+                LIMIT 1";
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute([':id' => $orderId]);
+        $order = $stmt->fetch();
+
+        if (!$order) {
+            return null;
+        }
+
+        return $this->hydrateOrderRelations($order);
+    }
+
+    /**
+     * Cambia el estado de un pedido (Confirmar, Despachar -> En Camino, Entregar -> Entregado, Cancelar/Rechazar).
+     * Registra fechas de despacho/entrega y restaura stock si se cancela.
+     */
+    public function updateOrderStatus(int $orderId, string $nuevoEstado, ?string $fecha = null, ?string $nota = null): array {
+        $estadosValidos = ['Confirmado', 'En Camino', 'Entregado', 'Cancelado'];
+        if (!in_array($nuevoEstado, $estadosValidos, true)) {
+            throw new InvalidArgumentException('Estado de pedido no permitido.');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $stmt = $this->db->prepare("SELECT id, codigo, estado FROM pedidos WHERE id = :id FOR UPDATE");
+            $stmt->execute([':id' => $orderId]);
+            $order = $stmt->fetch();
+
+            if (!$order) {
+                throw new RuntimeException('Pedido no encontrado.');
+            }
+
+            $actual = $order['estado'];
+            if ($actual === 'Cancelado') {
+                throw new RuntimeException('El pedido ya se encuentra cancelado.');
+            }
+            if ($actual === 'Entregado') {
+                throw new RuntimeException('El pedido ya fue entregado y no puede modificarse.');
+            }
+
+            // Validar transiciones permitidas
+            $transiciones = [
+                'Pendiente'  => ['Confirmado', 'Cancelado'],
+                'Confirmado' => ['En Camino', 'Cancelado'],
+                'En Camino'  => ['Entregado', 'Cancelado'],
+            ];
+
+            if (!in_array($nuevoEstado, $transiciones[$actual] ?? [], true)) {
+                throw new RuntimeException("No se puede pasar de '{$actual}' a '{$nuevoEstado}'.");
+            }
+
+            $fechaNormalizada = null;
+            if (!empty($fecha)) {
+                $ts = strtotime($fecha);
+                if ($ts === false) {
+                    throw new InvalidArgumentException('La fecha proporcionada no es válida.');
+                }
+                $fechaNormalizada = date('Y-m-d H:i:s', $ts);
+            } else {
+                $fechaNormalizada = date('Y-m-d H:i:s');
+            }
+
+            if ($nuevoEstado === 'Confirmado') {
+                $upd = $this->db->prepare("UPDATE pedidos SET estado = 'Confirmado' WHERE id = :id");
+                $upd->execute([':id' => $orderId]);
+            } elseif ($nuevoEstado === 'En Camino') {
+                $upd = $this->db->prepare(
+                    "UPDATE pedidos SET estado = 'En Camino', fecha_despacho = :fecha, nota_despacho = :nota WHERE id = :id"
+                );
+                $upd->execute([
+                    ':fecha' => $fechaNormalizada,
+                    ':nota'  => !empty($nota) ? trim($nota) : null,
+                    ':id'    => $orderId,
+                ]);
+            } elseif ($nuevoEstado === 'Entregado') {
+                $upd = $this->db->prepare(
+                    "UPDATE pedidos SET estado = 'Entregado', fecha_entrega = :fecha WHERE id = :id"
+                );
+                $upd->execute([
+                    ':fecha' => $fechaNormalizada,
+                    ':id'    => $orderId,
+                ]);
+            } elseif ($nuevoEstado === 'Cancelado') {
+                // Restaurar stock de los productos del pedido cancelado
+                $itemsStmt = $this->db->prepare("SELECT producto_id, cantidad FROM pedido_items WHERE pedido_id = :id");
+                $itemsStmt->execute([':id' => $orderId]);
+                $items = $itemsStmt->fetchAll();
+
+                $restoreStock = $this->db->prepare(
+                    "UPDATE productos SET stock = stock + :qty WHERE id_producto = :prod_id"
+                );
+                foreach ($items as $item) {
+                    $restoreStock->execute([
+                        ':qty'     => (int)$item['cantidad'],
+                        ':prod_id' => (int)$item['producto_id'],
+                    ]);
+                }
+
+                $upd = $this->db->prepare(
+                    "UPDATE pedidos SET estado = 'Cancelado', nota_despacho = COALESCE(:nota, nota_despacho) WHERE id = :id"
+                );
+                $upd->execute([
+                    ':nota' => !empty($nota) ? trim($nota) : null,
+                    ':id'   => $orderId,
+                ]);
+            }
+
+            $this->db->commit();
+
+            return [
+                'id'     => $orderId,
+                'codigo' => $order['codigo'],
+                'estado' => $nuevoEstado,
+                'fecha'  => $fechaNormalizada,
+            ];
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Registra un pago/abono recibido sobre un pedido, actualiza monto_pagado,
+     * recalcula saldo_pendiente y cambia estado_pago a 'Abonado' o 'Saldada'.
+     */
+    public function registerPayment(
+        int $orderId,
+        float $monto,
+        string $metodoPago,
+        string $referencia = '',
+        string $observacion = '',
+        string $registradoPor = 'Admin'
+    ): array {
+        $monto = round($monto, 2);
+        if ($monto <= 0) {
+            throw new InvalidArgumentException('El monto del pago debe ser mayor a 0.');
+        }
+        if (empty(trim($metodoPago))) {
+            throw new InvalidArgumentException('El método de pago es obligatorio.');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $stmt = $this->db->prepare(
+                "SELECT id, codigo, cliente_id, total, monto_pagado, saldo_pendiente, estado_pago, estado
+                 FROM pedidos WHERE id = :id FOR UPDATE"
+            );
+            $stmt->execute([':id' => $orderId]);
+            $order = $stmt->fetch();
+
+            if (!$order) {
+                throw new RuntimeException('Pedido no encontrado.');
+            }
+            if ($order['estado'] === 'Cancelado') {
+                throw new RuntimeException('No se pueden registrar pagos en un pedido cancelado.');
+            }
+
+            $saldoActual = round((float)$order['saldo_pendiente'], 2);
+            if ($saldoActual <= 0) {
+                throw new RuntimeException('Este pedido ya se encuentra completamente saldado.');
+            }
+            if ($monto > $saldoActual + 0.001) {
+                throw new InvalidArgumentException(
+                    'El monto ($' . number_format($monto, 2) . ') supera el saldo pendiente ($' . number_format($saldoActual, 2) . ').'
+                );
+            }
+
+            $insertPago = $this->db->prepare(
+                "INSERT INTO pagos (pedido_id, cliente_id, monto, metodo_pago, referencia, observacion, registrado_por)
+                 VALUES (:pedido_id, :cliente_id, :monto, :metodo_pago, :referencia, :observacion, :registrado_por)"
+            );
+            $insertPago->execute([
+                ':pedido_id'      => $orderId,
+                ':cliente_id'     => (int)$order['cliente_id'],
+                ':monto'          => $monto,
+                ':metodo_pago'    => trim($metodoPago),
+                ':referencia'     => !empty(trim($referencia)) ? trim($referencia) : null,
+                ':observacion'    => !empty(trim($observacion)) ? trim($observacion) : null,
+                ':registrado_por' => trim($registradoPor),
+            ]);
+
+            $nuevoPagado = round((float)$order['monto_pagado'] + $monto, 2);
+            $nuevoSaldo = round((float)$order['total'] - $nuevoPagado, 2);
+            if ($nuevoSaldo <= 0.009) {
+                $nuevoSaldo = 0.00;
+                $nuevoPagado = round((float)$order['total'], 2);
+                $nuevoEstadoPago = 'Saldada';
+            } else {
+                $nuevoEstadoPago = 'Abonado';
+            }
+
+            $upd = $this->db->prepare(
+                "UPDATE pedidos
+                 SET monto_pagado = :monto_pagado, saldo_pendiente = :saldo_pendiente, estado_pago = :estado_pago
+                 WHERE id = :id"
+            );
+            $upd->execute([
+                ':monto_pagado'    => $nuevoPagado,
+                ':saldo_pendiente' => $nuevoSaldo,
+                ':estado_pago'     => $nuevoEstadoPago,
+                ':id'              => $orderId,
+            ]);
+
+            $this->db->commit();
+
+            return [
+                'pedido_id'       => $orderId,
+                'codigo'          => $order['codigo'],
+                'monto_abonado'   => $monto,
+                'monto_pagado'    => $nuevoPagado,
+                'saldo_pendiente' => $nuevoSaldo,
+                'estado_pago'     => $nuevoEstadoPago,
+            ];
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /** Consulta completa del Estado de Cuenta de un cliente (Pedidos + Saldos + Pagos) */
+    public function getAccountStatement(int $clientId): array {
+        $pedidos = $this->getOrdersByClientId($clientId);
+
+        $totalFacturado = 0.0;
+        $totalPagado = 0.0;
+        $saldoPendiente = 0.0;
+        $saldados = 0;
+        $pendientesPago = 0;
+
+        foreach ($pedidos as $ped) {
+            if ($ped['estado'] === 'Cancelado') {
+                continue;
+            }
+            $totalFacturado = round($totalFacturado + (float)$ped['total'], 2);
+            $totalPagado = round($totalPagado + (float)$ped['monto_pagado'], 2);
+            $saldoPendiente = round($saldoPendiente + (float)$ped['saldo_pendiente'], 2);
+            if ($ped['estado_pago'] === 'Saldada') {
+                $saldados++;
+            } else {
+                $pendientesPago++;
+            }
+        }
+
+        $pagosStmt = $this->db->prepare(
+            "SELECT pg.id, pg.pedido_id, p.codigo AS pedido_codigo, pg.monto, pg.metodo_pago,
+                    pg.referencia, pg.observacion, pg.registrado_por, pg.fecha_pago
+             FROM pagos pg
+             INNER JOIN pedidos p ON p.id = pg.pedido_id
+             WHERE pg.cliente_id = :cliente_id
+             ORDER BY pg.id DESC"
+        );
+        $pagosStmt->execute([':cliente_id' => $clientId]);
+        $pagos = $pagosStmt->fetchAll();
+
+        return [
+            'resumen' => [
+                'total_pedidos'          => count($pedidos),
+                'total_facturado'        => $totalFacturado,
+                'total_pagado'           => $totalPagado,
+                'saldo_pendiente'        => $saldoPendiente,
+                'pedidos_saldados'       => $saldados,
+                'pedidos_pendientes_pago'=> $pendientesPago,
+            ],
+            'pedidos' => $pedidos,
+            'pagos'   => $pagos,
+        ];
     }
 
     /** Cuenta los pedidos realizados por un cliente */
@@ -185,19 +508,51 @@ class OrderModel implements OrderModelInterface {
 
     /** Métricas globales para el panel administrativo (Inicio) */
     public function getGlobalStats(): array {
-        $sql = "SELECT
-                    COUNT(*) AS total_pedidos,
-                    COALESCE(SUM(CASE WHEN estado != 'Cancelado' THEN total ELSE 0 END), 0) AS ingresos_totales,
-                    COALESCE(SUM(CASE WHEN estado != 'Cancelado'
-                        AND MONTH(created_at) = MONTH(CURRENT_DATE())
-                        AND YEAR(created_at) = YEAR(CURRENT_DATE()) THEN total ELSE 0 END), 0) AS ingresos_mes
-                FROM pedidos";
-        $row = $this->db->query($sql)->fetch();
+        $ordersSql = "SELECT
+                        COUNT(*) AS total_pedidos,
+                        SUM(CASE WHEN estado = 'Pendiente' THEN 1 ELSE 0 END) AS pedidos_pendientes,
+                        COALESCE(SUM(CASE WHEN estado != 'Cancelado' THEN saldo_pendiente ELSE 0 END), 0) AS saldo_por_cobrar
+                      FROM pedidos";
+        $ordersRow = $this->db->query($ordersSql)->fetch();
+
+        $pagosSql = "SELECT
+                        COALESCE(SUM(monto), 0) AS ingresos_totales,
+                        COALESCE(SUM(CASE WHEN MONTH(fecha_pago) = MONTH(CURRENT_DATE())
+                            AND YEAR(fecha_pago) = YEAR(CURRENT_DATE()) THEN monto ELSE 0 END), 0) AS ingresos_mes
+                     FROM pagos";
+        $pagosRow = $this->db->query($pagosSql)->fetch();
 
         return [
-            'total_pedidos'    => (int)($row['total_pedidos'] ?? 0),
-            'ingresos_mes'     => (float)($row['ingresos_mes'] ?? 0),
-            'ingresos_totales' => (float)($row['ingresos_totales'] ?? 0),
+            'total_pedidos'      => (int)($ordersRow['total_pedidos'] ?? 0),
+            'pedidos_pendientes' => (int)($ordersRow['pedidos_pendientes'] ?? 0),
+            'saldo_por_cobrar'   => (float)($ordersRow['saldo_por_cobrar'] ?? 0),
+            'ingresos_mes'       => (float)($pagosRow['ingresos_mes'] ?? 0),
+            'ingresos_totales'   => (float)($pagosRow['ingresos_totales'] ?? 0),
         ];
+    }
+
+    /** Adjunta ítems y pagos a un registro de pedido */
+    private function hydrateOrderRelations(array $order): array {
+        $orderId = (int)$order['id'];
+
+        $itemsStmt = $this->db->prepare(
+            "SELECT id, producto_id, marca, producto_nombre, cantidad, precio_unitario, subtotal
+             FROM pedido_items
+             WHERE pedido_id = :pedido_id
+             ORDER BY id ASC"
+        );
+        $itemsStmt->execute([':pedido_id' => $orderId]);
+        $order['items'] = $itemsStmt->fetchAll();
+
+        $pagosStmt = $this->db->prepare(
+            "SELECT id, monto, metodo_pago, referencia, observacion, registrado_por, fecha_pago
+             FROM pagos
+             WHERE pedido_id = :pedido_id
+             ORDER BY id DESC"
+        );
+        $pagosStmt->execute([':pedido_id' => $orderId]);
+        $order['pagos'] = $pagosStmt->fetchAll();
+
+        return $order;
     }
 }

@@ -53,14 +53,27 @@ switch ($action) {
         }
         $clientId = (int)$_SESSION['client']['id'];
         $vistaActiva = ($action === 'cliente_tienda') ? 'tienda' : ($_GET['tab'] ?? 'tienda');
-        if (!in_array($vistaActiva, ['tienda', 'pedidos'], true)) {
+        if (!in_array($vistaActiva, ['tienda', 'pedidos', 'estado_cuenta'], true)) {
             $vistaActiva = 'tienda';
         }
         $pedidosSolicitados = 0;
         $historialPedidos = [];
+        $estadoCuenta = [
+            'resumen' => [
+                'total_pedidos'           => 0,
+                'total_facturado'         => 0.0,
+                'total_pagado'            => 0.0,
+                'saldo_pendiente'         => 0.0,
+                'pedidos_saldados'        => 0,
+                'pedidos_pendientes_pago' => 0,
+            ],
+            'pedidos' => [],
+            'pagos'   => [],
+        ];
         try {
             $pedidosSolicitados = $orderModel->countOrdersByClientId($clientId);
             $historialPedidos = $orderModel->getOrdersByClientId($clientId);
+            $estadoCuenta = $orderModel->getAccountStatement($clientId);
         } catch (Throwable $e) {
             // Mantiene el portal operativo si aún falta ejecutar la migración SQL
         }
@@ -188,6 +201,26 @@ switch ($action) {
         } catch (Throwable $e) {
             http_response_code(500);
             echo json_encode(['success' => false, 'message' => 'Error al consultar el pedido: ' . $e->getMessage()]);
+        }
+        exit;
+
+    case 'cliente_estado_cuenta':
+        header('Content-Type: application/json; charset=UTF-8');
+        if (!isset($_SESSION['client'])) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'message' => 'Sesión de cliente expirada.']);
+            exit;
+        }
+        try {
+            $estadoCuenta = $orderModel->getAccountStatement((int)$_SESSION['client']['id']);
+            http_response_code(200);
+            echo json_encode([
+                'success'       => true,
+                'estado_cuenta' => $estadoCuenta,
+            ]);
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Error al consultar estado de cuenta: ' . $e->getMessage()]);
         }
         exit;
 
