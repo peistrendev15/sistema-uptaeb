@@ -5,11 +5,7 @@ ini_set('display_startup_errors', '1');
 error_reporting(E_ALL);
 
 if (!class_exists('Database')) {
-<<<<<<< HEAD
-    foreach ([__DIR__ . '/../config/Databagit add config/database.sql && git commit -m "chore: agregar config/database.sql"se.php', __DIR__ . '/../config/conexion.php'] as $dbFile) {
-=======
     foreach ([__DIR__ . '/../config/dataBase.php', __DIR__ . '/../config/Database.php', __DIR__ . '/../config/conexion.php'] as $dbFile) {
->>>>>>> upstream/feat/clientes
         if (file_exists($dbFile)) {
             require_once $dbFile;
             break;
@@ -41,13 +37,13 @@ class ProductoController
     public function index(array $feedback = []): void
     {
         $idCategoria = isset($_GET['categoria']) && $_GET['categoria'] !== '' ? (int) $_GET['categoria'] : null;
-        $buscar      = $_GET['buscar'] ?? '';
-        $editarId    = isset($_GET['editar']) ? (int) $_GET['editar'] : 0;
+        $buscar = $_GET['buscar'] ?? '';
+        $editarId = isset($_GET['editar']) ? (int) $_GET['editar'] : 0;
 
-        $categorias     = $this->model->listarCategorias();
-        $productos      = $this->model->listar($idCategoria, $buscar);
+        $categorias = $this->model->listarCategorias();
+        $productos = $this->model->listar($idCategoria, $buscar);
         $productoEditar = $editarId > 0 ? $this->model->obtenerPorId($editarId) : null;
-        $alerta         = $feedback;
+        $alerta = $feedback;
 
         require __DIR__ . '/../view/productos.php';
     }
@@ -162,7 +158,7 @@ class ProductoController
 
         $mapaMime = [
             'image/jpeg' => 'jpg',
-            'image/png'  => 'png',
+            'image/png' => 'png',
             'image/webp' => 'webp',
         ];
 
