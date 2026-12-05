@@ -263,12 +263,13 @@ if (!empty($historialPedidos)) {
                                                 <th scope="col">FECHA</th>
                                                 <th scope="col">MONTO</th>
                                                 <th scope="col" class="text-end pe-4">ESTADO</th>
+                                                <th scope="col" class="text-end pe-4">PAGO</th>
                                             </tr>
                                         </thead>
                                         <tbody id="ordersTableBody">
                                             <?php if (empty($historialPedidos)): ?>
                                                 <tr>
-                                                    <td colspan="6" class="text-center py-5 text-muted">
+                                                    <td colspan="7" class="text-center py-5 text-muted">
                                                         <i class="bi bi-bag-x fs-1 d-block mb-2 text-secondary opacity-50"></i>
                                                         <div class="fw-semibold text-dark">Aún no has solicitado ningún pedido (0 pedidos)</div>
                                                         <small>Explora la tienda y agrega productos a tu carrito para registrar tu primer pedido.</small>
@@ -276,6 +277,10 @@ if (!empty($historialPedidos)) {
                                                 </tr>
                                             <?php else: ?>
                                                 <?php foreach ($historialPedidos as $ped): ?>
+                                                    <?php
+                                                        $pagoEnRevision = (float)($ped['monto_pendiente_revision'] ?? 0);
+                                                        $saldoReportable = max(0, round((float)($ped['saldo_pendiente'] ?? 0) - $pagoEnRevision, 2));
+                                                    ?>
                                                     <tr class="order-row-clickable" data-order-id="<?= (int)$ped['id'] ?>" style="cursor: pointer;">
                                                         <td class="ps-4 fw-bold text-dark">
                                                             <code><?= htmlspecialchars($ped['codigo']) ?></code>
@@ -303,6 +308,20 @@ if (!empty($historialPedidos)) {
                                                             <span class="badge rounded-pill bg-success bg-opacity-10 text-success px-3 py-2">
                                                                 <?= htmlspecialchars($ped['estado']) ?>
                                                             </span>
+                                                        </td>
+                                                        <td class="text-end pe-4 text-nowrap">
+                                                            <?php if ($ped['estado'] !== 'Cancelado' && $saldoReportable > 0): ?>
+                                                                <button type="button" class="btn btn-sm btn-outline-primary rounded-3" data-report-payment="<?= (int)$ped['id'] ?>">
+                                                                    <i class="bi bi-cash-coin me-1"></i> Reportar pago
+                                                                </button>
+                                                                <?php if ($pagoEnRevision > 0): ?>
+                                                                    <small class="d-block text-warning-emphasis mt-1">En revisión: $<?= number_format($pagoEnRevision, 2) ?></small>
+                                                                <?php endif; ?>
+                                                            <?php elseif ($pagoEnRevision > 0): ?>
+                                                                <span class="badge text-bg-warning">Pago en revisión</span>
+                                                            <?php else: ?>
+                                                                <span class="text-muted small">Sin saldo</span>
+                                                            <?php endif; ?>
                                                         </td>
                                                     </tr>
                                                 <?php endforeach; ?>
@@ -415,7 +434,7 @@ if (!empty($historialPedidos)) {
                 <div class="card shadow-sm border-0 rounded-4">
                     <div class="card-header bg-white py-3 border-bottom">
                         <h6 class="mb-0 fw-bold text-dark">
-                            <i class="bi bi-clock-history me-2 text-success"></i>Mis Pagos y Abonos Registrados
+                            <i class="bi bi-clock-history me-2 text-success"></i>Mis Reportes y Pagos
                         </h6>
                     </div>
                     <div class="card-body p-0">
@@ -428,11 +447,12 @@ if (!empty($historialPedidos)) {
                                         <th>MÉTODO</th>
                                         <th>REFERENCIA</th>
                                         <th>OBSERVACIÓN</th>
+                                        <th>ESTADO</th>
                                         <th class="text-end pe-4">MONTO</th>
                                     </tr>
                                 </thead>
                                 <tbody id="cliEcPagosBody">
-                                    <tr><td colspan="6" class="text-center py-4 text-muted">Cargando historial de pagos...</td></tr>
+                                    <tr><td colspan="7" class="text-center py-4 text-muted">Cargando historial de pagos...</td></tr>
                                 </tbody>
                             </table>
                         </div>
@@ -548,6 +568,59 @@ if (!empty($historialPedidos)) {
             <button type="button" class="btn btn-primary-custom flex-grow-1" id="btnSubmitOrder">
                 <i class="bi bi-check2-circle me-1"></i> Confirmar Pedido
             </button>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL CENTRAL: REPORTE DE PAGO ASOCIADO A UN PEDIDO -->
+<div class="modal fade" id="reportPaymentModal" tabindex="-1" aria-labelledby="reportPaymentTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 rounded-4 shadow">
+            <div class="modal-header border-0 pb-0">
+                <div>
+                    <h5 class="modal-title fw-bold" id="reportPaymentTitle">Reportar pago</h5>
+                    <div class="small text-muted" id="reportPaymentOrderCode">Pedido</div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-info small rounded-3">
+                    El reporte quedará pendiente hasta que el administrador lo revise. No se descontará del saldo antes de su aprobación.
+                    <div class="fw-semibold mt-1">Disponible para reportar: <span id="reportPaymentAvailable">$0.00</span></div>
+                </div>
+                <form id="reportPaymentForm">
+                    <input type="hidden" id="reportPaymentOrderId">
+                    <div class="mb-3">
+                        <label for="reportPaymentAmount" class="form-label fw-semibold">Monto reportado</label>
+                        <input type="number" class="form-control" id="reportPaymentAmount" min="0.01" step="0.01" required>
+                    </div>
+                    <div class="mb-3">
+                        <label for="reportPaymentMethod" class="form-label fw-semibold">Método de pago</label>
+                        <select class="form-select" id="reportPaymentMethod" required>
+                            <option value="">Seleccionar...</option>
+                            <option value="Pago Móvil">Pago Móvil</option>
+                            <option value="Zelle">Zelle</option>
+                            <option value="Binance Pay">Binance Pay</option>
+                            <option value="Efectivo USD">Efectivo USD</option>
+                            <option value="Efectivo Bs">Efectivo Bs</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label for="reportPaymentReference" class="form-label fw-semibold">Referencia o número de operación</label>
+                        <input type="text" class="form-control" id="reportPaymentReference" maxlength="100">
+                    </div>
+                    <div class="mb-0">
+                        <label for="reportPaymentObservation" class="form-label fw-semibold">Observación (opcional)</label>
+                        <textarea class="form-control" id="reportPaymentObservation" rows="2" maxlength="255"></textarea>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer border-0 pt-0">
+                <button type="button" class="btn btn-light rounded-3" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" form="reportPaymentForm" class="btn btn-primary-custom rounded-3" id="btnSubmitPaymentReport" disabled>
+                    <i class="bi bi-send me-1"></i> Enviar reporte
+                </button>
+            </div>
         </div>
     </div>
 </div>

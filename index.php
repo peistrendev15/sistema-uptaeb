@@ -23,6 +23,7 @@ $clientActions = [
     'cliente_pedidos',
     'cliente_pedido_detalle',
     'cliente_estado_cuenta',
+    'cliente_pago_reportar',
     'cliente_listar',
     'cliente_obtener',
     'cliente_registrar',
@@ -40,13 +41,16 @@ $productActions = [
 
 $orderActions = [
     'pedidos',
+    'pagos',
     'estado_cuenta',
     'admin_pedidos_listar',
+    'admin_pagos_pendientes',
     'admin_pedido_detalle',
     'admin_pedido_catalogos',
     'admin_pedido_crear',
     'admin_pedido_estado',
     'admin_pago_registrar',
+    'admin_pago_revisar',
     'admin_estado_cuenta'
 ];
 

@@ -13,6 +13,7 @@ let activeCategory = 'all';
 let searchTerm = '';
 let cartDrawerInstance = null;
 let orderDetailDrawerInstance = null;
+let reportPaymentModalInstance = null;
 
 // Referencias DOM - Secciones y Navegación
 const sectionTienda = document.getElementById('sectionTienda');
@@ -59,6 +60,9 @@ const orderDetailLabel = document.getElementById('orderDetailLabel');
 const detailEstadoBadge = document.getElementById('detailEstadoBadge');
 const detailFechaBadge = document.getElementById('detailFechaBadge');
 const orderDetailBody = document.getElementById('orderDetailBody');
+const reportPaymentModalEl = document.getElementById('reportPaymentModal');
+const reportPaymentForm = document.getElementById('reportPaymentForm');
+const btnSubmitPaymentReport = document.getElementById('btnSubmitPaymentReport');
 
 document.addEventListener('DOMContentLoaded', () => {
     if (cartDrawerEl) {
@@ -66,6 +70,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (orderDetailDrawerEl) {
         orderDetailDrawerInstance = new bootstrap.Offcanvas(orderDetailDrawerEl);
+    }
+    if (reportPaymentModalEl) {
+        reportPaymentModalInstance = new bootstrap.Modal(reportPaymentModalEl);
     }
 
     initNavigation();
@@ -674,12 +681,22 @@ function initOrdersEvents() {
 
     if (ordersTableBody) {
         ordersTableBody.addEventListener('click', (e) => {
+            const paymentButton = e.target.closest('[data-report-payment]');
+            if (paymentButton) {
+                e.preventDefault();
+                e.stopPropagation();
+                abrirModalReportePago(parseInt(paymentButton.getAttribute('data-report-payment'), 10));
+                return;
+            }
+
             const row = e.target.closest('[data-order-id]');
             if (!row) return;
             const orderId = parseInt(row.getAttribute('data-order-id'), 10);
             verDetallePedido(orderId);
         });
     }
+
+    reportPaymentForm?.addEventListener('submit', enviarReportePagoCliente);
 }
 
 async function cargarPedidosCliente() {
@@ -712,7 +729,7 @@ function renderizarPedidos(pedidos) {
     if (totalCount === 0) {
         ordersTableBody.innerHTML = `
             <tr>
-                <td colspan="6" class="text-center py-5 text-muted">
+                <td colspan="7" class="text-center py-5 text-muted">
                     <i class="bi bi-bag-x fs-1 d-block mb-2 text-secondary opacity-50"></i>
                     <div class="fw-semibold text-dark">Aún no has solicitado ningún pedido (0 pedidos)</div>
                     <small>Explora la tienda y agrega productos a tu carrito para registrar tu primer pedido.</small>
@@ -749,8 +766,135 @@ function renderizarPedidos(pedidos) {
                     ${escapeHtml(ped.estado)}
                 </span>
             </td>
+            <td class="text-end pe-4 text-nowrap">
+                ${renderAccionReportePago(ped)}
+            </td>
         </tr>
     `).join('');
+}
+
+function renderAccionReportePago(pedido) {
+    const saldo = Number(pedido.saldo_pendiente || 0);
+    const enRevision = Number(pedido.monto_pendiente_revision || 0);
+    const disponible = Math.max(0, saldo - enRevision);
+
+    if (pedido.estado === 'Cancelado' || disponible <= 0) {
+        return enRevision > 0
+            ? '<span class="badge text-bg-warning">Pago en revisión</span>'
+            : '<span class="text-muted small">Sin saldo</span>';
+    }
+
+    return `
+        <button type="button" class="btn btn-sm btn-outline-primary rounded-3" data-report-payment="${Number(pedido.id)}">
+            <i class="bi bi-cash-coin me-1"></i> Reportar pago
+        </button>
+        ${enRevision > 0 ? `<small class="d-block text-warning-emphasis mt-1">En revisión: $${enRevision.toFixed(2)}</small>` : ''}
+    `;
+}
+
+async function abrirModalReportePago(orderId) {
+    if (!reportPaymentModalInstance || !reportPaymentForm || !btnSubmitPaymentReport) return;
+
+    reportPaymentForm.reset();
+    btnSubmitPaymentReport.disabled = true;
+    document.getElementById('reportPaymentOrderId').value = orderId;
+    document.getElementById('reportPaymentOrderCode').textContent = 'Cargando pedido...';
+    document.getElementById('reportPaymentAvailable').textContent = '$0.00';
+    reportPaymentModalInstance.show();
+
+    try {
+        const res = await fetch(`${CLIENT_API_URL}?action=cliente_pedido_detalle&id=${orderId}`);
+        const data = await res.json();
+        if (!res.ok || !data.success || !data.pedido) {
+            throw new Error(data.message || 'No se pudo consultar el pedido.');
+        }
+
+        const pedido = data.pedido;
+        const enRevision = Number(pedido.monto_pendiente_revision || 0);
+        const disponible = Math.max(0, Number(pedido.saldo_pendiente || 0) - enRevision);
+        if (pedido.estado === 'Cancelado' || disponible <= 0) {
+            reportPaymentModalInstance.hide();
+            await Swal.fire({
+                icon: 'info',
+                title: 'No hay saldo disponible',
+                text: enRevision > 0
+                    ? 'El saldo pendiente está cubierto por reportes que esperan aprobación.'
+                    : 'Este pedido no tiene saldo pendiente para reportar.',
+                confirmButtonColor: '#6bd098',
+            });
+            await cargarPedidosCliente();
+            return;
+        }
+
+        document.getElementById('reportPaymentOrderCode').textContent = `Pedido ${pedido.codigo}`;
+        document.getElementById('reportPaymentAvailable').textContent = `$${disponible.toFixed(2)}`;
+        const amountInput = document.getElementById('reportPaymentAmount');
+        amountInput.max = disponible.toFixed(2);
+        amountInput.value = disponible.toFixed(2);
+
+        const methodSelect = document.getElementById('reportPaymentMethod');
+        if ([...methodSelect.options].some(option => option.value === pedido.metodo_pago)) {
+            methodSelect.value = pedido.metodo_pago;
+        }
+        btnSubmitPaymentReport.disabled = false;
+    } catch (error) {
+        reportPaymentModalInstance.hide();
+        Swal.fire({
+            icon: 'error',
+            title: 'No se pudo cargar el pedido',
+            text: error.message || 'Ocurrió un error al consultar el pedido.',
+            confirmButtonColor: '#ef4444',
+        });
+    }
+}
+
+async function enviarReportePagoCliente(event) {
+    event.preventDefault();
+    if (!reportPaymentForm?.reportValidity() || !btnSubmitPaymentReport) return;
+
+    const submitLabel = btnSubmitPaymentReport.innerHTML;
+    btnSubmitPaymentReport.disabled = true;
+    btnSubmitPaymentReport.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Enviando...';
+
+    try {
+        const res = await fetch(`${CLIENT_API_URL}?action=cliente_pago_reportar`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                pedido_id: parseInt(document.getElementById('reportPaymentOrderId').value, 10),
+                monto: Number(document.getElementById('reportPaymentAmount').value),
+                metodo_pago: document.getElementById('reportPaymentMethod').value,
+                referencia: document.getElementById('reportPaymentReference').value.trim(),
+                observacion: document.getElementById('reportPaymentObservation').value.trim(),
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+            throw new Error(data.message || 'No se pudo enviar el reporte de pago.');
+        }
+
+        reportPaymentModalInstance?.hide();
+        await cargarPedidosCliente();
+        if (!sectionEstadoCuenta?.classList.contains('d-none')) {
+            await cargarEstadoCuentaCliente();
+        }
+        await Swal.fire({
+            icon: 'success',
+            title: 'Reporte enviado',
+            text: data.message,
+            confirmButtonColor: '#6bd098',
+        });
+    } catch (error) {
+        Swal.fire({
+            icon: 'error',
+            title: 'No se pudo reportar el pago',
+            text: error.message || 'Ocurrió un error al enviar el reporte.',
+            confirmButtonColor: '#ef4444',
+        });
+    } finally {
+        btnSubmitPaymentReport.disabled = false;
+        btnSubmitPaymentReport.innerHTML = submitLabel;
+    }
 }
 
 async function verDetallePedido(orderId) {
@@ -783,14 +927,20 @@ async function verDetallePedido(orderId) {
         `).join('');
 
         const pagosHtml = (p.pagos || []).length > 0
-            ? (p.pagos || []).map(pg => `
-                <div class="d-flex justify-content-between align-items-center py-2 border-bottom">
-                    <div>
-                        <div class="fw-semibold text-success small">+$${parseFloat(pg.monto).toFixed(2)} · ${escapeHtml(pg.metodo_pago)}</div>
-                        <small class="text-muted">${formatearFecha(pg.fecha_pago)}${pg.referencia ? ` · Ref: ${escapeHtml(pg.referencia)}` : ''}</small>
+            ? (p.pagos || []).map(pg => {
+                const estadoPago = pg.estado || 'Aprobado';
+                const montoClass = estadoPago === 'Aprobado' ? 'text-success' : (estadoPago === 'Rechazado' ? 'text-danger' : 'text-warning-emphasis');
+                const prefijo = estadoPago === 'Aprobado' ? '+' : '';
+                return `
+                    <div class="d-flex justify-content-between align-items-center py-2 border-bottom">
+                        <div>
+                            <div class="fw-semibold ${montoClass} small">${prefijo}$${parseFloat(pg.monto).toFixed(2)} · ${escapeHtml(pg.metodo_pago)}</div>
+                            <small class="text-muted">${formatearFecha(pg.fecha_pago)}${pg.referencia ? ` · Ref: ${escapeHtml(pg.referencia)}` : ''}</small>
+                            <small class="d-block text-muted">Estado: ${escapeHtml(estadoPago)}${pg.motivo_rechazo ? ` · Motivo: ${escapeHtml(pg.motivo_rechazo)}` : ''}</small>
+                        </div>
                     </div>
-                </div>
-            `).join('')
+                `;
+            }).join('')
             : '<div class="small text-muted py-2">No se han registrado abonos para este pedido aún.</div>';
 
         orderDetailBody.innerHTML = `
@@ -855,7 +1005,7 @@ async function verDetallePedido(orderId) {
             <div class="drawer-section-title">Productos Solicitados</div>
             <div class="mb-4">${itemsHtml}</div>
 
-            <div class="drawer-section-title">Pagos / Abonos Registrados</div>
+            <div class="drawer-section-title">Pagos reportados / aprobados</div>
             <div class="mb-3">${pagosHtml}</div>
         `;
     } catch (e) {
@@ -911,18 +1061,24 @@ async function cargarEstadoCuentaCliente() {
         if (pagBody) {
             const pgs = ec.pagos || [];
             if (pgs.length === 0) {
-                pagBody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">No tienes pagos registrados aún.</td></tr>';
+                pagBody.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">No tienes pagos reportados aún.</td></tr>';
             } else {
-                pagBody.innerHTML = pgs.map(pg => `
-                    <tr>
-                        <td class="ps-4 small text-muted">${formatearFecha(pg.fecha_pago)}</td>
-                        <td><code>${escapeHtml(pg.pedido_codigo)}</code></td>
-                        <td class="small">${escapeHtml(pg.metodo_pago)}</td>
-                        <td class="small">${pg.referencia ? `<code>${escapeHtml(pg.referencia)}</code>` : '--'}</td>
-                        <td class="small text-muted">${escapeHtml(pg.observacion || '--')}</td>
-                        <td class="text-end pe-4 fw-bold text-success">+$${parseFloat(pg.monto || 0).toFixed(2)}</td>
-                    </tr>
-                `).join('');
+                pagBody.innerHTML = pgs.map(pg => {
+                    const estadoPago = pg.estado || 'Aprobado';
+                    const montoClass = estadoPago === 'Aprobado' ? 'text-success' : (estadoPago === 'Rechazado' ? 'text-danger' : 'text-warning-emphasis');
+                    const prefijo = estadoPago === 'Aprobado' ? '+' : '';
+                    return `
+                        <tr>
+                            <td class="ps-4 small text-muted">${formatearFecha(pg.fecha_pago)}</td>
+                            <td><code>${escapeHtml(pg.pedido_codigo)}</code></td>
+                            <td class="small">${escapeHtml(pg.metodo_pago)}</td>
+                            <td class="small">${pg.referencia ? `<code>${escapeHtml(pg.referencia)}</code>` : '--'}</td>
+                            <td class="small text-muted">${escapeHtml(pg.observacion || '--')}</td>
+                            <td><span class="badge ${estadoPago === 'Aprobado' ? 'text-bg-success' : (estadoPago === 'Rechazado' ? 'text-bg-danger' : 'text-bg-warning')}">${escapeHtml(estadoPago)}</span>${pg.motivo_rechazo ? `<small class="d-block text-danger">${escapeHtml(pg.motivo_rechazo)}</small>` : ''}</td>
+                            <td class="text-end pe-4 fw-bold ${montoClass}">${prefijo}$${parseFloat(pg.monto || 0).toFixed(2)}</td>
+                        </tr>
+                    `;
+                }).join('');
             }
         }
     } catch (e) {

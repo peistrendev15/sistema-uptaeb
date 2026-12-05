@@ -224,6 +224,55 @@ switch ($action) {
         }
         exit;
 
+    case 'cliente_pago_reportar':
+        header('Content-Type: application/json; charset=UTF-8');
+        if (!isset($_SESSION['client'])) {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'message' => 'Sesión de cliente expirada.']);
+            exit;
+        }
+
+        $orderId = is_numeric($data['pedido_id'] ?? null) ? (int)$data['pedido_id'] : 0;
+        $monto = is_numeric($data['monto'] ?? null) ? (float)$data['monto'] : 0.0;
+        $metodoPago = is_string($data['metodo_pago'] ?? null) ? trim($data['metodo_pago']) : '';
+        $referencia = is_string($data['referencia'] ?? null) ? trim($data['referencia']) : '';
+        $observacion = is_string($data['observacion'] ?? null) ? trim($data['observacion']) : '';
+
+        if ($orderId <= 0 || $monto <= 0 || $metodoPago === '') {
+            http_response_code(422);
+            echo json_encode(['success' => false, 'message' => 'Indica el pedido, un monto válido y el método de pago.']);
+            exit;
+        }
+
+        try {
+            $pago = $orderModel->reportClientPayment(
+                $orderId,
+                (int)$_SESSION['client']['id'],
+                $monto,
+                $metodoPago,
+                $referencia,
+                $observacion,
+                $_SESSION['client']['name'] ?? 'Cliente'
+            );
+
+            http_response_code(201);
+            echo json_encode([
+                'success' => true,
+                'message' => 'Reporte enviado. El saldo se actualizará cuando el administrador apruebe el pago.',
+                'pago'    => $pago,
+            ]);
+        } catch (InvalidArgumentException $e) {
+            http_response_code(422);
+            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+        } catch (RuntimeException $e) {
+            http_response_code(409);
+            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'No se pudo reportar el pago: ' . $e->getMessage()]);
+        }
+        exit;
+
     case 'cliente_crear_pedido':
         header('Content-Type: application/json; charset=UTF-8');
         if (!isset($_SESSION['client'])) {

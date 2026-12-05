@@ -91,6 +91,12 @@
 
             <!-- MÓDULO 6: ESTADO DE CUENTA -->
             <li class="nav-item">
+                <a class="nav-link" href="index.php?action=pagos">
+                    <i class="bi bi-cash-coin"></i>
+                    <span>Pagos</span>
+                </a>
+            </li>
+            <li class="nav-item">
                 <a class="nav-link" href="index.php?action=estado_cuenta">
                     <i class="bi bi-wallet2"></i>
                     <span>Estado de Cuenta</span>

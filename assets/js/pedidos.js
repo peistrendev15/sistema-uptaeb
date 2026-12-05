@@ -227,16 +227,23 @@ function populateOrderDrawer(o) {
     if (!o.pagos || o.pagos.length === 0) {
         payHistory.innerHTML = `<div class="text-center text-muted small py-3 border rounded-3">No hay pagos registrados aún.</div>`;
     } else {
-        payHistory.innerHTML = o.pagos.map(pg => `
-            <div class="list-group-item">
-                <div class="d-flex justify-content-between align-items-center">
-                    <span class="fw-bold text-success">+$${Number(pg.monto).toFixed(2)}</span>
-                    <small class="text-muted">${formatDateTime(pg.fecha_pago)}</small>
+        payHistory.innerHTML = o.pagos.map(pg => {
+            const estadoPago = pg.estado || 'Aprobado';
+            const montoClass = estadoPago === 'Aprobado' ? 'text-success' : (estadoPago === 'Rechazado' ? 'text-danger' : 'text-warning-emphasis');
+            const prefijo = estadoPago === 'Aprobado' ? '+' : '';
+            return `
+                <div class="list-group-item">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <span class="fw-bold ${montoClass}">${prefijo}$${Number(pg.monto).toFixed(2)}</span>
+                        <small class="text-muted">${formatDateTime(pg.fecha_pago)}</small>
+                    </div>
+                    <div class="small text-dark">${escaparHTML(pg.metodo_pago)} ${pg.referencia ? `· Ref: <code>${escaparHTML(pg.referencia)}</code>` : ''}</div>
+                    <span class="badge ${estadoPago === 'Aprobado' ? 'text-bg-success' : (estadoPago === 'Rechazado' ? 'text-bg-danger' : 'text-bg-warning')}">${escaparHTML(estadoPago)}</span>
+                    ${pg.observacion ? `<small class="text-muted d-block">${escaparHTML(pg.observacion)}</small>` : ''}
+                    ${pg.motivo_rechazo ? `<small class="text-danger d-block">${escaparHTML(pg.motivo_rechazo)}</small>` : ''}
                 </div>
-                <div class="small text-dark">${escaparHTML(pg.metodo_pago)} ${pg.referencia ? `· Ref: <code>${escaparHTML(pg.referencia)}</code>` : ''}</div>
-                ${pg.observacion ? `<small class="text-muted d-block">${escaparHTML(pg.observacion)}</small>` : ''}
-            </div>
-        `).join('');
+            `;
+        }).join('');
     }
 
     // Flujo de Revisión, Despacho y Entrega

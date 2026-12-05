@@ -73,6 +73,12 @@
                 </a>
             </li>
             <li class="nav-item">
+                <a class="nav-link" href="index.php?action=pagos">
+                    <i class="bi bi-cash-coin"></i>
+                    <span>Pagos</span>
+                </a>
+            </li>
+            <li class="nav-item">
                 <a class="nav-link active" href="index.php?action=estado_cuenta">
                     <i class="bi bi-wallet2"></i>
                     <span>Estado de Cuenta</span>
@@ -212,7 +218,7 @@
             <div class="card shadow-sm border-0 rounded-4">
                 <div class="card-header bg-white py-3 border-bottom">
                     <h6 class="mb-0 fw-bold text-dark">
-                        <i class="bi bi-clock-history me-2 text-success"></i>Pagos y Abonos Recibidos
+                        <i class="bi bi-clock-history me-2 text-success"></i>Pagos reportados y recibidos
                     </h6>
                 </div>
                 <div class="card-body p-0">
@@ -226,11 +232,12 @@
                                     <th>REFERENCIA</th>
                                     <th>OBSERVACIÓN</th>
                                     <th>REGISTRADO POR</th>
+                                    <th>ESTADO</th>
                                     <th class="text-end pe-4">MONTO</th>
                                 </tr>
                             </thead>
                             <tbody id="ecPagosBody">
-                                <tr><td colspan="7" class="text-center py-4 text-muted">Cargando...</td></tr>
+                                <tr><td colspan="8" class="text-center py-4 text-muted">Cargando...</td></tr>
                             </tbody>
                         </table>
                     </div>

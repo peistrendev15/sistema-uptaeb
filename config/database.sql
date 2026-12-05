@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS `pedido_items` (
     CONSTRAINT `fk_items_producto` FOREIGN KEY (`producto_id`) REFERENCES `productos`(`id_producto`) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 7. Tabla de Pagos / Abonos recibidos por Pedido
+-- 7. Tabla de Pagos / Abonos reportados por Cliente o registrados por Admin
 CREATE TABLE IF NOT EXISTS `pagos` (
     `id` INT NOT NULL AUTO_INCREMENT,
     `pedido_id` INT NOT NULL,
@@ -132,11 +132,17 @@ CREATE TABLE IF NOT EXISTS `pagos` (
     `metodo_pago` VARCHAR(60) NOT NULL,
     `referencia` VARCHAR(100) DEFAULT NULL,
     `observacion` VARCHAR(255) DEFAULT NULL,
+    `origen` ENUM('Cliente', 'Admin') NOT NULL DEFAULT 'Admin',
+    `estado` ENUM('Pendiente', 'Aprobado', 'Rechazado') NOT NULL DEFAULT 'Aprobado',
     `registrado_por` VARCHAR(100) DEFAULT NULL,
+    `revisado_por` VARCHAR(100) DEFAULT NULL,
+    `fecha_revision` DATETIME NULL DEFAULT NULL,
+    `motivo_rechazo` VARCHAR(255) DEFAULT NULL,
     `fecha_pago` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     KEY `idx_pagos_pedido` (`pedido_id`),
     KEY `idx_pagos_cliente` (`cliente_id`),
+    KEY `idx_pagos_estado` (`estado`),
     CONSTRAINT `fk_pagos_pedido` FOREIGN KEY (`pedido_id`) REFERENCES `pedidos`(`id`) ON DELETE CASCADE,
     CONSTRAINT `fk_pagos_cliente` FOREIGN KEY (`cliente_id`) REFERENCES `clientes`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

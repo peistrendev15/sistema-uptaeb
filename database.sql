@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS `pagos` (
     PRIMARY KEY (`id`),
     KEY `idx_pagos_pedido` (`pedido_id`),
     KEY `idx_pagos_cliente` (`cliente_id`),
+    KEY `idx_pagos_estado` (`estado`),
     CONSTRAINT `fk_pagos_pedido` FOREIGN KEY (`pedido_id`) REFERENCES `pedidos`(`id`) ON DELETE CASCADE,
     CONSTRAINT `fk_pagos_cliente` FOREIGN KEY (`cliente_id`) REFERENCES `clientes`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

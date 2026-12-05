@@ -163,6 +163,8 @@ Sistema/
 
 1. **Importar Base de Datos:**
    Importa `database.sql` en phpMyAdmin o consola MySQL (`sistema_db`).
+   Si la base de datos ya existía antes de los reportes de pago, ejecuta una sola vez
+   `database/migrations/20261204_client_payment_review.sql`.
 2. **Levantar Servidor Local:**
    ```powershell
    php -S localhost:8000
@@ -174,3 +176,7 @@ Sistema/
    * **Portal de Clientes:** [http://localhost:8000/index.php?action=cliente_login](http://localhost:8000/index.php?action=cliente_login)
      * **Correo:** `cliente@correo.com`
      * **Clave:** `123456`
+
+### Reportes y aprobación de pagos
+
+Desde el historial, el cliente reporta un abono asociado a un pedido con monto, método y referencia. El importe queda pendiente y no altera el saldo hasta que un administrador lo aprueba en `index.php?action=pagos`; los rechazos requieren un motivo y quedan visibles en el historial.

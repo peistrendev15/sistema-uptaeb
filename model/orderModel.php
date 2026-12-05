@@ -150,6 +150,11 @@ class OrderModel implements OrderModelInterface {
         $sql = "SELECT p.id, p.codigo, p.cliente_nombre, p.telefono, p.zona, p.metodo_pago,
                        p.direccion, p.total, p.monto_pagado, p.saldo_pendiente, p.estado_pago,
                        p.estado, p.fecha_despacho, p.fecha_entrega, p.nota_despacho, p.created_at,
+                       COALESCE((
+                           SELECT SUM(pg.monto)
+                           FROM pagos pg
+                           WHERE pg.pedido_id = p.id AND pg.estado = 'Pendiente'
+                       ), 0) AS monto_pendiente_revision,
                        COALESCE(SUM(pi.cantidad), 0) AS total_items,
                        GROUP_CONCAT(CONCAT(pi.cantidad, 'x ', pi.producto_nombre) SEPARATOR ', ') AS resumen
                 FROM pedidos p
@@ -166,7 +171,12 @@ class OrderModel implements OrderModelInterface {
     public function getOrderDetail(int $orderId, int $clientId): ?array {
         $sql = "SELECT id, codigo, cliente_id, cliente_nombre, telefono, zona, metodo_pago,
                        direccion, notas, total, monto_pagado, saldo_pendiente, estado_pago,
-                       estado, fecha_despacho, fecha_entrega, nota_despacho, created_at
+                       estado, fecha_despacho, fecha_entrega, nota_despacho, created_at,
+                       COALESCE((
+                           SELECT SUM(pg.monto)
+                           FROM pagos pg
+                           WHERE pg.pedido_id = pedidos.id AND pg.estado = 'Pendiente'
+                       ), 0) AS monto_pendiente_revision
                 FROM pedidos
                 WHERE id = :id AND cliente_id = :cliente_id
                 LIMIT 1";
@@ -179,6 +189,106 @@ class OrderModel implements OrderModelInterface {
         }
 
         return $this->hydrateOrderRelations($order);
+    }
+
+    /** Registra un reporte de pago de cliente sin afectar el saldo hasta su aprobación */
+    public function reportClientPayment(
+        int $orderId,
+        int $clientId,
+        float $monto,
+        string $metodoPago,
+        string $referencia = '',
+        string $observacion = '',
+        string $registradoPor = 'Cliente'
+    ): array {
+        $monto = round($monto, 2);
+        $metodoPago = trim($metodoPago);
+        $referencia = trim($referencia);
+        $observacion = trim($observacion);
+        $metodosValidos = ['Pago Móvil', 'Zelle', 'Binance Pay', 'Efectivo USD', 'Efectivo Bs'];
+
+        if ($monto <= 0) {
+            throw new InvalidArgumentException('El monto del pago debe ser mayor a 0.');
+        }
+        if (!in_array($metodoPago, $metodosValidos, true)) {
+            throw new InvalidArgumentException('Selecciona un método de pago válido.');
+        }
+        if (strlen($referencia) > 100 || strlen($observacion) > 255) {
+            throw new InvalidArgumentException('La referencia o la observación excede el máximo permitido.');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $orderStmt = $this->db->prepare(
+                "SELECT id, codigo, total, saldo_pendiente, estado
+                 FROM pedidos
+                 WHERE id = :id AND cliente_id = :cliente_id
+                 FOR UPDATE"
+            );
+            $orderStmt->execute([':id' => $orderId, ':cliente_id' => $clientId]);
+            $order = $orderStmt->fetch();
+
+            if (!$order) {
+                throw new RuntimeException('Pedido no encontrado.');
+            }
+            if ($order['estado'] === 'Cancelado') {
+                throw new RuntimeException('No se pueden reportar pagos para un pedido cancelado.');
+            }
+
+            $pendingStmt = $this->db->prepare(
+                "SELECT COALESCE(SUM(monto), 0)
+                 FROM pagos
+                 WHERE pedido_id = :pedido_id AND estado = 'Pendiente'"
+            );
+            $pendingStmt->execute([':pedido_id' => $orderId]);
+            $montoEnRevision = (float)$pendingStmt->fetchColumn();
+            $saldoDisponible = round((float)$order['saldo_pendiente'] - $montoEnRevision, 2);
+
+            if ($saldoDisponible <= 0) {
+                throw new RuntimeException('No hay saldo disponible para reportar; el pago está en revisión o el pedido ya fue saldado.');
+            }
+            if ($monto > $saldoDisponible + 0.001) {
+                throw new InvalidArgumentException(
+                    'El monto supera el saldo disponible para reportar ($' . number_format($saldoDisponible, 2) . ').'
+                );
+            }
+
+            $insertStmt = $this->db->prepare(
+                "INSERT INTO pagos (
+                    pedido_id, cliente_id, monto, metodo_pago, referencia, observacion,
+                    origen, estado, registrado_por
+                 ) VALUES (
+                    :pedido_id, :cliente_id, :monto, :metodo_pago, :referencia, :observacion,
+                    'Cliente', 'Pendiente', :registrado_por
+                 )"
+            );
+            $insertStmt->execute([
+                ':pedido_id'      => $orderId,
+                ':cliente_id'     => $clientId,
+                ':monto'          => $monto,
+                ':metodo_pago'    => $metodoPago,
+                ':referencia'     => $referencia !== '' ? $referencia : null,
+                ':observacion'    => $observacion !== '' ? $observacion : null,
+                ':registrado_por' => trim($registradoPor),
+            ]);
+
+            $paymentId = (int)$this->db->lastInsertId();
+            $this->db->commit();
+
+            return [
+                'id'              => $paymentId,
+                'pedido_id'       => $orderId,
+                'codigo'          => $order['codigo'],
+                'monto'           => $monto,
+                'saldo_disponible'=> $saldoDisponible,
+                'estado'          => 'Pendiente',
+            ];
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
     }
 
     /** Lista todos los pedidos para el panel administrativo (Encargado) */
@@ -235,6 +345,152 @@ class OrderModel implements OrderModelInterface {
         }
 
         return $this->hydrateOrderRelations($order);
+    }
+
+    /** Lista reportes de pago enviados por clientes que requieren revisión */
+    public function getPendingClientPayments(): array {
+        $stmt = $this->db->query(
+            "SELECT pg.id, pg.pedido_id, pg.cliente_id, pg.monto, pg.metodo_pago,
+                    pg.referencia, pg.observacion, pg.registrado_por, pg.fecha_pago,
+                    p.codigo AS pedido_codigo, p.total AS pedido_total,
+                    p.monto_pagado, p.saldo_pendiente, p.estado AS pedido_estado,
+                    c.name AS cliente_nombre, c.email AS cliente_email
+             FROM pagos pg
+             INNER JOIN pedidos p ON p.id = pg.pedido_id
+             INNER JOIN clientes c ON c.id = pg.cliente_id
+             WHERE pg.origen = 'Cliente' AND pg.estado = 'Pendiente'
+             ORDER BY pg.fecha_pago ASC, pg.id ASC"
+        );
+        return $stmt->fetchAll();
+    }
+
+    /** Aprueba o rechaza un reporte de pago actualizando el saldo solo al aprobar */
+    public function reviewClientPayment(
+        int $paymentId,
+        string $decision,
+        string $reviewedBy,
+        string $motivoRechazo = ''
+    ): array {
+        if (!in_array($decision, ['Aprobado', 'Rechazado'], true)) {
+            throw new InvalidArgumentException('La decisión de revisión no es válida.');
+        }
+        if ($decision === 'Rechazado' && trim($motivoRechazo) === '') {
+            throw new InvalidArgumentException('Indica el motivo del rechazo.');
+        }
+        if (strlen($motivoRechazo) > 255) {
+            throw new InvalidArgumentException('El motivo del rechazo no puede superar 255 caracteres.');
+        }
+
+        $this->db->beginTransaction();
+        try {
+            $paymentOrderStmt = $this->db->prepare(
+                "SELECT pedido_id
+                 FROM pagos
+                 WHERE id = :id AND origen = 'Cliente'"
+            );
+            $paymentOrderStmt->execute([':id' => $paymentId]);
+            $paymentOrderId = $paymentOrderStmt->fetchColumn();
+
+            if (!$paymentOrderId) {
+                throw new RuntimeException('Reporte de pago no encontrado.');
+            }
+
+            $orderStmt = $this->db->prepare(
+                "SELECT id, codigo, total, monto_pagado, saldo_pendiente, estado, estado_pago
+                 FROM pedidos
+                 WHERE id = :id
+                 FOR UPDATE"
+            );
+            $orderStmt->execute([':id' => (int)$paymentOrderId]);
+            $order = $orderStmt->fetch();
+
+            $paymentStmt = $this->db->prepare(
+                "SELECT id, pedido_id, monto, estado
+                 FROM pagos
+                 WHERE id = :id AND origen = 'Cliente'
+                 FOR UPDATE"
+            );
+            $paymentStmt->execute([':id' => $paymentId]);
+            $payment = $paymentStmt->fetch();
+
+            if (!$order || !$payment) {
+                throw new RuntimeException('El pedido o el reporte ya no existe.');
+            }
+            if ($payment['estado'] !== 'Pendiente') {
+                throw new RuntimeException('Este reporte ya fue revisado.');
+            }
+
+            $monto = round((float)$payment['monto'], 2);
+            $nuevoPagado = (float)$order['monto_pagado'];
+            $nuevoSaldo = (float)$order['saldo_pendiente'];
+            $nuevoEstadoPago = null;
+
+            if ($decision === 'Aprobado') {
+                if ($order['estado'] === 'Cancelado') {
+                    throw new RuntimeException('No se puede aprobar un pago de un pedido cancelado. Rechaza el reporte.');
+                }
+                if ($monto > (float)$order['saldo_pendiente'] + 0.001) {
+                    throw new RuntimeException('El reporte supera el saldo pendiente actual. No puede aprobarse.');
+                }
+
+                $nuevoPagado = round((float)$order['monto_pagado'] + $monto, 2);
+                $nuevoSaldo = round((float)$order['total'] - $nuevoPagado, 2);
+                if ($nuevoSaldo <= 0.009) {
+                    $nuevoSaldo = 0.00;
+                    $nuevoPagado = round((float)$order['total'], 2);
+                    $nuevoEstadoPago = 'Saldada';
+                } else {
+                    $nuevoEstadoPago = 'Abonado';
+                }
+
+                $updateOrderStmt = $this->db->prepare(
+                    "UPDATE pedidos
+                     SET monto_pagado = :monto_pagado,
+                         saldo_pendiente = :saldo_pendiente,
+                         estado_pago = :estado_pago
+                     WHERE id = :id"
+                );
+                $updateOrderStmt->execute([
+                    ':monto_pagado'    => $nuevoPagado,
+                    ':saldo_pendiente' => $nuevoSaldo,
+                    ':estado_pago'     => $nuevoEstadoPago,
+                    ':id'              => (int)$order['id'],
+                ]);
+            }
+
+            $updatePaymentStmt = $this->db->prepare(
+                "UPDATE pagos
+                 SET estado = :estado,
+                     revisado_por = :revisado_por,
+                     fecha_revision = CURRENT_TIMESTAMP,
+                     motivo_rechazo = :motivo_rechazo
+                 WHERE id = :id"
+            );
+            $updatePaymentStmt->execute([
+                ':estado'         => $decision,
+                ':revisado_por'   => trim($reviewedBy),
+                ':motivo_rechazo' => $decision === 'Rechazado' ? trim($motivoRechazo) : null,
+                ':id'             => $paymentId,
+            ]);
+
+            $this->db->commit();
+
+            return [
+                'id'              => $paymentId,
+                'pedido_id'       => (int)$order['id'],
+                'pedido_codigo'   => $order['codigo'],
+                'monto'           => $monto,
+                'estado'          => $decision,
+                'monto_pagado'    => $nuevoPagado,
+                'saldo_pendiente' => $nuevoSaldo,
+                'estado_pago'     => $nuevoEstadoPago ?? $order['estado_pago'] ?? null,
+            ];
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
     }
 
     /**
@@ -395,8 +651,13 @@ class OrderModel implements OrderModelInterface {
             }
 
             $insertPago = $this->db->prepare(
-                "INSERT INTO pagos (pedido_id, cliente_id, monto, metodo_pago, referencia, observacion, registrado_por)
-                 VALUES (:pedido_id, :cliente_id, :monto, :metodo_pago, :referencia, :observacion, :registrado_por)"
+                "INSERT INTO pagos (
+                    pedido_id, cliente_id, monto, metodo_pago, referencia, observacion,
+                    origen, estado, registrado_por, revisado_por, fecha_revision
+                 ) VALUES (
+                    :pedido_id, :cliente_id, :monto, :metodo_pago, :referencia, :observacion,
+                    'Admin', 'Aprobado', :registrado_por, :revisado_por, CURRENT_TIMESTAMP
+                 )"
             );
             $insertPago->execute([
                 ':pedido_id'      => $orderId,
@@ -406,6 +667,7 @@ class OrderModel implements OrderModelInterface {
                 ':referencia'     => !empty(trim($referencia)) ? trim($referencia) : null,
                 ':observacion'    => !empty(trim($observacion)) ? trim($observacion) : null,
                 ':registrado_por' => trim($registradoPor),
+                ':revisado_por'   => trim($registradoPor),
             ]);
 
             $nuevoPagado = round((float)$order['monto_pagado'] + $monto, 2);
@@ -474,7 +736,8 @@ class OrderModel implements OrderModelInterface {
 
         $pagosStmt = $this->db->prepare(
             "SELECT pg.id, pg.pedido_id, p.codigo AS pedido_codigo, pg.monto, pg.metodo_pago,
-                    pg.referencia, pg.observacion, pg.registrado_por, pg.fecha_pago
+                    pg.referencia, pg.observacion, pg.registrado_por, pg.fecha_pago,
+                    pg.origen, pg.estado, pg.revisado_por, pg.fecha_revision, pg.motivo_rechazo
              FROM pagos pg
              INNER JOIN pedidos p ON p.id = pg.pedido_id
              WHERE pg.cliente_id = :cliente_id
@@ -516,9 +779,10 @@ class OrderModel implements OrderModelInterface {
         $ordersRow = $this->db->query($ordersSql)->fetch();
 
         $pagosSql = "SELECT
-                        COALESCE(SUM(monto), 0) AS ingresos_totales,
+                        COALESCE(SUM(CASE WHEN estado = 'Aprobado' THEN monto ELSE 0 END), 0) AS ingresos_totales,
                         COALESCE(SUM(CASE WHEN MONTH(fecha_pago) = MONTH(CURRENT_DATE())
-                            AND YEAR(fecha_pago) = YEAR(CURRENT_DATE()) THEN monto ELSE 0 END), 0) AS ingresos_mes
+                            AND YEAR(fecha_pago) = YEAR(CURRENT_DATE()) AND estado = 'Aprobado'
+                            THEN monto ELSE 0 END), 0) AS ingresos_mes
                      FROM pagos";
         $pagosRow = $this->db->query($pagosSql)->fetch();
 
@@ -545,7 +809,8 @@ class OrderModel implements OrderModelInterface {
         $order['items'] = $itemsStmt->fetchAll();
 
         $pagosStmt = $this->db->prepare(
-            "SELECT id, monto, metodo_pago, referencia, observacion, registrado_por, fecha_pago
+            "SELECT id, monto, metodo_pago, referencia, observacion, registrado_por, fecha_pago,
+                    origen, estado, revisado_por, fecha_revision, motivo_rechazo
              FROM pagos
              WHERE pedido_id = :pedido_id
              ORDER BY id DESC"

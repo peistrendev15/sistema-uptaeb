@@ -54,6 +54,10 @@ switch ($action) {
         require_once __DIR__ . '/../view/pedidos.php';
         break;
 
+    case 'pagos':
+        require_once __DIR__ . '/../view/pagos.php';
+        break;
+
     case 'estado_cuenta':
         $clientesList = $clientModel->getClients();
         $selectedClientId = isset($_GET['cliente_id']) ? (int)$_GET['cliente_id'] : 0;
@@ -281,6 +285,62 @@ switch ($action) {
         } catch (Throwable $e) {
             http_response_code(500);
             echo json_encode(['success' => false, 'message' => 'Error al registrar el pago: ' . $e->getMessage()]);
+        }
+        exit;
+
+    case 'admin_pagos_pendientes':
+        header('Content-Type: application/json; charset=UTF-8');
+        try {
+            $pagos = $orderModel->getPendingClientPayments();
+            http_response_code(200);
+            echo json_encode([
+                'success' => true,
+                'pagos'   => $pagos,
+                'total'   => count($pagos),
+            ]);
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Error al listar reportes de pago: ' . $e->getMessage()]);
+        }
+        exit;
+
+    case 'admin_pago_revisar':
+        header('Content-Type: application/json; charset=UTF-8');
+        $paymentId = is_numeric($data['pago_id'] ?? null) ? (int)$data['pago_id'] : 0;
+        $decision = is_string($data['decision'] ?? null) ? trim($data['decision']) : '';
+        $motivoRechazo = is_string($data['motivo_rechazo'] ?? null) ? trim($data['motivo_rechazo']) : '';
+
+        if ($paymentId <= 0 || !in_array($decision, ['Aprobado', 'Rechazado'], true)) {
+            http_response_code(422);
+            echo json_encode(['success' => false, 'message' => 'Selecciona un reporte y una decisión válida.']);
+            exit;
+        }
+
+        try {
+            $pago = $orderModel->reviewClientPayment(
+                $paymentId,
+                $decision,
+                $adminName,
+                $motivoRechazo
+            );
+
+            http_response_code(200);
+            echo json_encode([
+                'success' => true,
+                'message' => $decision === 'Aprobado'
+                    ? 'Pago aprobado y aplicado al saldo del pedido.'
+                    : 'Reporte de pago rechazado.',
+                'pago'    => $pago,
+            ]);
+        } catch (InvalidArgumentException $e) {
+            http_response_code(422);
+            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+        } catch (RuntimeException $e) {
+            http_response_code(409);
+            echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+        } catch (Throwable $e) {
+            http_response_code(500);
+            echo json_encode(['success' => false, 'message' => 'Error al revisar el pago: ' . $e->getMessage()]);
         }
         exit;
 
