@@ -2,6 +2,13 @@
 $editando = !empty($productoEditar);
 $catSeleccionadaId = $editando ? (int) $productoEditar['id_categoria'] : (int) ($_POST['id_categoria'] ?? 0);
 $abrirPanelInicial = $editando || (!empty($alerta) && ($alerta['tipo'] ?? '') === 'danger');
+$imagenEditarNombre = $editando && !empty($productoEditar['imagen'])
+    ? basename((string) $productoEditar['imagen'])
+    : '';
+$imagenEditarRuta = __DIR__ . '/../assets/img/productos/' . $imagenEditarNombre;
+$imagenEditarUrl = $imagenEditarNombre !== '' && is_file($imagenEditarRuta)
+    ? 'assets/img/productos/' . rawurlencode($imagenEditarNombre)
+    : '';
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -222,6 +229,9 @@ $abrirPanelInicial = $editando || (!empty($alerta) && ($alerta['tipo'] ?? '') ==
                                             $prod['presentacion'] ? $prod['presentacion'] : null,
                                         ]);
                                         $bajoStock = (int) $prod['stock'] <= (int) $prod['stock_minimo'];
+                                        $imagenNombre = basename((string) ($prod['imagen'] ?? ''));
+                                        $tieneImagen = $imagenNombre !== ''
+                                            && is_file(__DIR__ . '/../assets/img/productos/' . $imagenNombre);
                                         ?>
                                         <tr>
                                             <td class="ps-4">
@@ -229,7 +239,15 @@ $abrirPanelInicial = $editando || (!empty($alerta) && ($alerta['tipo'] ?? '') ==
                                             </td>
                                             <td>
                                                 <div class="d-flex align-items-center">
-                                                    <span class="table-user-avatar"><?= htmlspecialchars($iniciales) ?></span>
+                                                    <?php if ($tieneImagen): ?>
+                                                        <img
+                                                            src="assets/img/productos/<?= htmlspecialchars(rawurlencode($imagenNombre), ENT_QUOTES, 'UTF-8') ?>"
+                                                            alt="<?= htmlspecialchars($prod['nombre'], ENT_QUOTES, 'UTF-8') ?>"
+                                                            class="product-list-thumbnail"
+                                                            loading="lazy">
+                                                    <?php else: ?>
+                                                        <span class="table-user-avatar"><?= htmlspecialchars($iniciales) ?></span>
+                                                    <?php endif; ?>
                                                     <div>
                                                         <div class="fw-semibold text-dark"><?= htmlspecialchars($prod['nombre']) ?></div>
                                                         <?php if (!empty($prod['marca'])): ?>
@@ -285,7 +303,8 @@ $abrirPanelInicial = $editando || (!empty($alerta) && ($alerta['tipo'] ?? '') ==
 <!-- =========================================================================
      SIDE MODAL / DRAWER LATERAL DERECHO (Registrar / Editar Producto)
      ========================================================================= -->
-<div class="offcanvas offcanvas-end side-drawer" tabindex="-1" id="productoDrawer" aria-labelledby="drawerProductTitle">
+<div class="offcanvas offcanvas-end side-drawer" tabindex="-1" id="productoDrawer" aria-labelledby="drawerProductTitle"
+     data-open-initial="<?= $abrirPanelInicial ? 'true' : 'false' ?>">
     <!-- CABECERA OSCURA DEL SIDE MODAL -->
     <div class="drawer-dark-header">
         <?php if ($editando): ?>
@@ -415,8 +434,31 @@ $abrirPanelInicial = $editando || (!empty($alerta) && ($alerta['tipo'] ?? '') ==
             </div>
 
             <div class="mb-3">
-                <label class="form-label fw-semibold text-secondary small">IMAGEN DEL PRODUCTO</label>
-                <input type="file" name="imagen" class="form-control" accept=".jpg,.jpeg,.png,.webp">
+                <label for="productImageInput" class="form-label fw-semibold text-secondary small">IMAGEN DEL PRODUCTO</label>
+                <div id="productImageDropzone" class="product-image-dropzone" tabindex="0" role="button"
+                     aria-label="Arrastra una imagen o pulsa para seleccionarla"
+                     data-image-url="<?= htmlspecialchars($imagenEditarUrl, ENT_QUOTES, 'UTF-8') ?>"
+                     data-image-name="<?= htmlspecialchars($imagenEditarNombre, ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="file" name="imagen" id="productImageInput" class="visually-hidden"
+                           accept="image/jpeg,image/png,image/webp" aria-label="Seleccionar imagen del producto">
+                    <div id="productImagePlaceholder" class="product-image-placeholder <?= $imagenEditarUrl !== '' ? 'd-none' : '' ?>">
+                        <i class="bi bi-cloud-arrow-up fs-1 text-success"></i>
+                        <div class="fw-semibold text-dark">Arrastra una imagen aquí</div>
+                        <div class="small text-muted">o pulsa para seleccionar JPG, PNG o WEBP (máx. 2 MB)</div>
+                    </div>
+                    <img id="productImagePreview"
+                         class="product-image-preview <?= $imagenEditarUrl !== '' ? '' : 'd-none' ?>"
+                         src="<?= htmlspecialchars($imagenEditarUrl, ENT_QUOTES, 'UTF-8') ?>"
+                         alt="Vista previa de la imagen del producto">
+                </div>
+                <div class="d-flex justify-content-between align-items-center mt-2 gap-2">
+                    <small id="productImageFilename" class="text-muted text-truncate">
+                        <?= $imagenEditarUrl !== '' ? 'Imagen actual: ' . htmlspecialchars($imagenEditarNombre, ENT_QUOTES, 'UTF-8') : 'No se ha seleccionado una imagen.' ?>
+                    </small>
+                    <button type="button" id="btnResetProductImage" class="btn btn-link btn-sm p-0 text-nowrap d-none">
+                        Descartar cambio
+                    </button>
+                </div>
             </div>
 
             <div class="mb-2">
@@ -450,40 +492,6 @@ $abrirPanelInicial = $editando || (!empty($alerta) && ($alerta['tipo'] ?? '') ==
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="assets/js/sidebar.js"></script>
-<script>
-const drawerEl = document.getElementById('productoDrawer');
-const btnAbrir = document.getElementById('btnAbrirNuevo');
-const selectCat = document.getElementById('selectCategoria');
-const camposSuplemento = document.querySelectorAll('.campo-suplemento');
-const camposRopaMaterial = document.querySelectorAll('.campo-ropa-material');
-
-const productoOffcanvas = drawerEl ? new bootstrap.Offcanvas(drawerEl) : null;
-const abrirInicial = <?= $abrirPanelInicial ? 'true' : 'false' ?>;
-
-function actualizarCamposCategoria() {
-    if (!selectCat) return;
-    const opcion = selectCat.options[selectCat.selectedIndex];
-    const nombreCat = opcion ? (opcion.dataset.nombre || '') : '';
-    const esSuplemento = nombreCat.includes('suplement');
-    const esRopaOMaterial = nombreCat.includes('ropa') || nombreCat.includes('material') || nombreCat.includes('equipo');
-
-    camposSuplemento.forEach(el => el.classList.toggle('d-none', !esSuplemento));
-    camposRopaMaterial.forEach(el => el.classList.toggle('d-none', !esRopaOMaterial));
-}
-
-btnAbrir?.addEventListener('click', () => {
-    actualizarCamposCategoria();
-    productoOffcanvas?.show();
-});
-
-selectCat?.addEventListener('change', actualizarCamposCategoria);
-
-document.addEventListener('DOMContentLoaded', () => {
-    actualizarCamposCategoria();
-    if (abrirInicial) {
-        productoOffcanvas?.show();
-    }
-});
-</script>
+<script src="assets/js/productos.js"></script>
 </body>
 </html>

@@ -66,10 +66,18 @@ class ProductoController
             $post['imagen'] = $subida['archivo'];
         }
 
-        if ($this->model->crear($post)) {
+        try {
+            $guardado = $this->model->crear($post);
+        } catch (Throwable $e) {
+            $this->borrarImagen($post['imagen']);
+            throw $e;
+        }
+
+        if ($guardado) {
             return ['tipo' => 'success', 'mensajes' => ['Producto creado y vinculado a su categoría correctamente.']];
         }
 
+        $this->borrarImagen($post['imagen']);
         return ['tipo' => 'danger', 'mensajes' => ['No se pudo guardar el producto en la base de datos.']];
     }
 
@@ -87,20 +95,33 @@ class ProductoController
 
         $post['imagen'] = $actual['imagen'] ?? null;
         $post['estado'] = $actual['estado'] ?? 1;
+        $imagenAnterior = $actual['imagen'] ?? null;
+        $imagenNueva = null;
 
         if (!empty($files['imagen']['name'])) {
             $subida = $this->guardarImagen($files['imagen']);
             if (!$subida['ok']) {
                 return ['tipo' => 'danger', 'mensajes' => [$subida['error']]];
             }
-            $this->borrarImagen($actual['imagen'] ?? null);
+            $imagenNueva = $subida['archivo'];
             $post['imagen'] = $subida['archivo'];
         }
 
-        if ($this->model->actualizar($id, $post)) {
+        try {
+            $actualizado = $this->model->actualizar($id, $post);
+        } catch (Throwable $e) {
+            $this->borrarImagen($imagenNueva);
+            throw $e;
+        }
+
+        if ($actualizado) {
+            if ($imagenNueva !== null) {
+                $this->borrarImagen($imagenAnterior);
+            }
             return ['tipo' => 'success', 'mensajes' => ['Producto actualizado correctamente.']];
         }
 
+        $this->borrarImagen($imagenNueva);
         return ['tipo' => 'danger', 'mensajes' => ['No se pudo actualizar el producto.']];
     }
 
